@@ -43,3 +43,9 @@ next-env.d.ts
 # sticker printer helper secret (stays on the printer PC)
 sticker-relay/relay-secret.txt
 sticker-relay/*.log
+
+# dev/test scratch
+.superpowers/
+test-results/
+playwright-report/
+*.stackdump
