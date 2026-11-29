@@ -5,6 +5,7 @@ import HubShell from '../_shell/HubShell';
 import { supabase } from '@/lib/supabase';
 import { ROLE_KEY, type UserRole } from '@/lib/types';
 import Pos from '../_views/sell/Pos';
+import TodaySales from '../_views/sell/TodaySales';
 import Approvals from '../_views/sell/Approvals';
 
 type Tab = 'pos' | 'sales' | 'approvals';
@@ -40,7 +41,7 @@ export default function SellPage() {
         ))}
       </div>
       {active === 'pos' && <Pos />}
-      {active === 'sales' && <div className="ops-card"><div className="ops-empty">Today&rsquo;s Sales (revenue, profit, void, withdrawals) — building next.</div></div>}
+      {active === 'sales' && <TodaySales />}
       {active === 'approvals' && <Approvals role={role} onCount={setPending} />}
     </HubShell>
   );
