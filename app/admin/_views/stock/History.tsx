@@ -1,0 +1,120 @@
+'use client';
+
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { supabase } from '@/lib/supabase';
+import { STORE_TABS } from '@/lib/types';
+
+interface Mov { id: number; product_id: number; from_location_id: number | null; to_location_id: number | null; quantity: number; movement_type: string; reason: string | null; at: string }
+
+const TYPES: Record<string, { label: string; tag: string }> = {
+  SALE: { label: 'Sale', tag: 'amber' },
+  TRANSFER: { label: 'Transfer', tag: 'blue' },
+  ADJUSTMENT_IN: { label: 'Stock in', tag: 'green' },
+  ADJUSTMENT_OUT: { label: 'Stock out', tag: 'red' },
+  PURCHASE_IN: { label: 'Purchase', tag: 'teal' },
+  AUTO_DEDUCT: { label: 'Component', tag: 'gray' },
+  DAMAGED: { label: 'Damaged', tag: 'red' },
+};
+const FILTERS = ['ALL', 'SALE', 'TRANSFER', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'PURCHASE_IN', 'AUTO_DEDUCT'];
+
+function parseReason(raw: string | null): { user: string | null; text: string; snap: { b: number; a: number } | null } {
+  if (!raw) return { user: null, text: '', snap: null };
+  const um = raw.match(/^\[([^\]]+)\]\s*([\s\S]*)$/);
+  const user = um ? um[1].trim() : null;
+  let body = um ? um[2].trim() : raw;
+  const sm = body.match(/\s*\(was:\s*(\d+)\s*→\s*now:\s*(\d+)\)\s*$/);
+  const snap = sm ? { b: parseInt(sm[1]), a: parseInt(sm[2]) } : null;
+  if (sm) body = body.slice(0, body.length - sm[0].length).trim();
+  return { user, text: body, snap };
+}
+
+export default function History() {
+  const today = new Date().toISOString().split('T')[0];
+  const [from, setFrom] = useState(today);
+  const [to, setTo] = useState(today);
+  const [type, setType] = useState('ALL');
+  const [search, setSearch] = useState('');
+  const [movs, setMovs] = useState<Mov[]>([]);
+  const [names, setNames] = useState<Record<number, string>>({});
+  const [locs, setLocs] = useState<Record<number, string>>({});
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    const start = new Date(from + 'T00:00:00').toISOString();
+    const endD = new Date(to + 'T00:00:00'); endD.setDate(endD.getDate() + 1);
+    // Movements live in two places: the legacy stock_movements table and
+    // stock_requests (where stock_txn logs each change as an APPROVED row).
+    const [m, rq, p, l] = await Promise.all([
+      supabase.from('stock_movements').select('movement_id, product_id, from_location_id, to_location_id, quantity, movement_type, reason, movement_at').gte('movement_at', start).lt('movement_at', endD.toISOString()).order('movement_id', { ascending: false }).limit(1000),
+      supabase.from('stock_requests').select('request_id, product_id, from_location_id, to_location_id, quantity, request_type, notes, requested_at').neq('status', 'PENDING').gte('requested_at', start).lt('requested_at', endD.toISOString()).order('request_id', { ascending: false }).limit(1000),
+      supabase.from('products').select('product_id, product_name'),
+      supabase.from('locations').select('location_id, location_name'),
+    ]);
+    const fromMov: Mov[] = (m.data ?? []).map(r => ({ id: r.movement_id, product_id: r.product_id, from_location_id: r.from_location_id, to_location_id: r.to_location_id, quantity: r.quantity, movement_type: r.movement_type, reason: r.reason, at: r.movement_at }));
+    const fromReq: Mov[] = (rq.data ?? []).map(r => ({ id: r.request_id, product_id: r.product_id, from_location_id: r.from_location_id, to_location_id: r.to_location_id, quantity: r.quantity, movement_type: r.request_type, reason: r.notes, at: r.requested_at }));
+    setMovs([...fromMov, ...fromReq].sort((a, b) => (b.at ?? '').localeCompare(a.at ?? '')));
+    const nm: Record<number, string> = {}; for (const x of p.data ?? []) nm[x.product_id] = x.product_name; setNames(nm);
+    const lm: Record<number, string> = {}; for (const x of l.data ?? []) lm[x.location_id] = x.location_name; setLocs(lm);
+    setLoading(false);
+  }, [from, to]);
+  useEffect(() => { load(); }, [load]);
+
+  const locName = (id: number | null) => id == null ? null : (STORE_TABS.find(t => t.locationId === id)?.label ?? locs[id] ?? `Loc ${id}`);
+  const when = (iso: string) => new Date(iso).toLocaleString('en-KE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return movs.filter(m => {
+      if (type !== 'ALL' && m.movement_type !== type) return false;
+      if (q) { const hay = [names[m.product_id], parseReason(m.reason).text].filter(Boolean).join(' ').toLowerCase(); if (!hay.includes(q)) return false; }
+      return true;
+    });
+  }, [movs, type, search, names]);
+
+  return (
+    <>
+      <div className="ops-pagehead">
+        <div><h2 style={{ fontSize: 17 }}>Stock movement history</h2><p>{filtered.length} record{filtered.length === 1 ? '' : 's'}</p></div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          <input className="ops-input" type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} style={{ width: 150 }} />
+          <span style={{ color: 'var(--ink-3)' }}>–</span>
+          <input className="ops-input" type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} style={{ width: 150 }} />
+          <button className="ops-btn" onClick={() => { setFrom(today); setTo(today); }}>Today</button>
+        </div>
+      </div>
+
+      <div className="ops-search">
+        <input className="ops-input" placeholder="Search product or reason…" value={search} onChange={e => setSearch(e.target.value)} />
+      </div>
+      <div className="ops-chips">
+        {FILTERS.map(f => <span key={f} className={`ops-chip${type === f ? ' on' : ''}`} onClick={() => setType(f)}>{f === 'ALL' ? 'All' : TYPES[f]?.label ?? f}</span>)}
+      </div>
+
+      {loading ? <div className="ops-spin" /> : filtered.length === 0 ? (
+        <div className="ops-card"><div className="ops-empty">No movements in this range.</div></div>
+      ) : (
+        <div className="ops-card">
+          {filtered.map(m => {
+            const meta = TYPES[m.movement_type] ?? { label: m.movement_type, tag: 'gray' };
+            const { user, text, snap } = parseReason(m.reason);
+            const isIn = m.movement_type === 'ADJUSTMENT_IN' || m.movement_type === 'PURCHASE_IN';
+            const isTransfer = m.movement_type === 'TRANSFER';
+            const dir = isTransfer ? `${locName(m.from_location_id) ?? '?'} → ${locName(m.to_location_id) ?? '?'}` : isIn ? `→ ${locName(m.to_location_id) ?? '—'}` : `← ${locName(m.from_location_id) ?? '—'}`;
+            return (
+              <div className="ops-row" key={m.id}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="nm">{names[m.product_id] ?? `#${m.product_id}`} <span className={`ops-tag ${meta.tag}`} style={{ marginLeft: 4 }}>{meta.label}</span></div>
+                  <div className="mt">{dir}{text ? ` · ${text}` : ''}{snap ? ` · ${snap.b}→${snap.a}` : ''} · {when(m.at)}{user ? ` · ${user}` : ''}</div>
+                </div>
+                <div className="right mono" style={{ fontWeight: 800, fontSize: 15, color: isIn ? 'var(--green)' : isTransfer ? 'var(--blue)' : 'var(--red)' }}>
+                  {isIn ? '+' : isTransfer ? '↔' : '−'}{m.quantity}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}

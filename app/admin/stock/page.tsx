@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import HubShell from '../_shell/HubShell';
 import { ROLE_KEY, type UserRole } from '@/lib/types';
 import Catalogue from '../_views/stock/Catalogue';
+import History from '../_views/stock/History';
+import Audit from '../_views/stock/Audit';
 
 type Tab = 'catalogue' | 'images' | 'labels' | 'history' | 'audit';
 
@@ -36,8 +38,8 @@ export default function StockPage() {
       {active === 'catalogue' && <Catalogue role={role} />}
       {active === 'images' && soon('Images (per-product + bulk generate)')}
       {active === 'labels' && soon('Labels (barcode printing, box labels)')}
-      {active === 'history' && soon('Movement history (ledger, filters, calendar)')}
-      {active === 'audit' && soon('Physical stock audit')}
+      {active === 'history' && <History />}
+      {active === 'audit' && <Audit />}
     </HubShell>
   );
 }
