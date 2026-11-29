@@ -1,10 +1,43 @@
 'use client';
+
+import { useState, useEffect } from 'react';
 import HubShell from '../_shell/HubShell';
+import { ROLE_KEY, type UserRole } from '@/lib/types';
+import Catalogue from '../_views/stock/Catalogue';
+
+type Tab = 'catalogue' | 'images' | 'labels' | 'history' | 'audit';
 
 export default function StockPage() {
+  const [role, setRole] = useState<UserRole>('admin');
+  const [tab, setTab] = useState<Tab>('catalogue');
+
+  useEffect(() => {
+    setRole((localStorage.getItem(ROLE_KEY) as UserRole) || 'admin');
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (['catalogue', 'images', 'labels', 'history', 'audit'].includes(t ?? '')) setTab(t as Tab);
+  }, []);
+
+  const tabs: { id: Tab; label: string; admin?: boolean }[] = [
+    { id: 'catalogue', label: 'Catalogue' },
+    { id: 'images', label: 'Images', admin: true },
+    { id: 'labels', label: 'Labels', admin: true },
+    { id: 'history', label: 'History', admin: true },
+    { id: 'audit', label: 'Audit' },
+  ];
+  const visible = tabs.filter(t => !t.admin || role === 'admin');
+  const active = visible.find(t => t.id === tab)?.id ?? 'catalogue';
+  const soon = (name: string) => <div className="ops-card"><div className="ops-empty">{name} — building next.</div></div>;
+
   return (
-    <HubShell active="stock" title="Stock" crumb="Inventory">
-      <div className="ops-card"><div className="ops-empty">The Stock hub — Catalogue · Components · Images · Labels · History · Audit — is being built next.</div></div>
+    <HubShell active="stock" title="Stock" crumb={visible.find(t => t.id === active)?.label}>
+      <div className="ops-tabs">
+        {visible.map(t => <button key={t.id} className={active === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>)}
+      </div>
+      {active === 'catalogue' && <Catalogue role={role} />}
+      {active === 'images' && soon('Images (per-product + bulk generate)')}
+      {active === 'labels' && soon('Labels (barcode printing, box labels)')}
+      {active === 'history' && soon('Movement history (ledger, filters, calendar)')}
+      {active === 'audit' && soon('Physical stock audit')}
     </HubShell>
   );
 }

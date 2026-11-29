@@ -208,6 +208,42 @@
 .ops-pay .big:hover{background:var(--teal-600)}
 .ops-pay .big:disabled{opacity:.5;cursor:not-allowed}
 
+/* ---- modal / forms ---- */
+.ops-overlay{position:fixed;inset:0;z-index:70;background:rgba(18,24,32,.5);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px}
+.ops-modal{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 60px rgba(16,24,40,.22);width:100%;max-width:520px;max-height:92dvh;overflow-y:auto}
+.ops-modal .mh{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line-2);position:sticky;top:0;background:var(--surface);z-index:1}
+.ops-modal .mh h3{font-size:16px;font-weight:700}
+.ops-modal .mh .x{background:none;border:0;font-size:20px;color:var(--ink-3);cursor:pointer}
+.ops-modal .mb{padding:16px 18px}
+.ops-modal .mf{display:flex;gap:10px;padding:14px 18px;border-top:1px solid var(--line-2);position:sticky;bottom:0;background:var(--surface)}
+.ops-field{margin-bottom:12px}
+.ops-field label,.ops-lbl{display:block;font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:5px}
+.ops-field input,.ops-field select,.ops-field textarea{width:100%;border:1px solid var(--line);border-radius:9px;padding:9px 12px;font-family:inherit;font-size:14px;background:var(--surface-2);color:var(--ink)}
+.ops-field input:focus,.ops-field select:focus,.ops-field textarea:focus{outline:none;border-color:var(--teal);box-shadow:0 0 0 3px var(--teal-50);background:var(--surface)}
+.ops-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ops-seg{display:flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:4px}
+.ops-seg button{flex:1;border:0;background:transparent;font-family:inherit;font-weight:650;font-size:13px;color:var(--ink-2);padding:7px;border-radius:7px;cursor:pointer}
+.ops-seg button.on{background:var(--teal);color:#fff}
+.ops-stepper{display:flex;align-items:center;gap:8px}
+.ops-stepper button{width:40px;height:40px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2);font-size:18px;font-weight:700;color:var(--ink-2);cursor:pointer}
+.ops-stepper input{text-align:center;font-weight:700;font-size:16px}
+
+/* ---- catalogue product card ---- */
+.ops-pcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column}
+.ops-pcard .top{display:flex;gap:11px;padding:12px}
+.ops-pcard .thumb{width:52px;height:52px;border-radius:9px;background:var(--teal-50);flex-shrink:0;overflow:hidden}
+.ops-pcard .thumb img{width:100%;height:100%;object-fit:cover}
+.ops-pcard .pn{font-weight:650;font-size:13.5px;line-height:1.3}
+.ops-pcard .pb{color:var(--ink-3);font-size:11.5px;margin-top:1px}
+.ops-pcard .pp{font-weight:750;color:var(--teal);font-size:13px;margin-top:4px}
+.ops-pcard .locrow{display:flex;flex-direction:column;gap:5px;padding:0 12px 12px}
+.ops-pcard .loc{background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:6px 10px;display:flex;align-items:center;gap:8px}
+.ops-pcard .loc .ln{font-size:12px;color:var(--ink-2);font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ops-pcard .loc .lq{font-weight:750;font-variant-numeric:tabular-nums;font-size:13px}
+.ops-pcard .loc .lq.zero{color:var(--red)} .ops-pcard .loc .lq.low{color:var(--amber)}
+.ops-pcard .loc .pm{display:flex;gap:3px}
+.ops-pcard .loc .pm button{width:22px;height:22px;border:1px solid var(--line);border-radius:6px;background:var(--surface);font-weight:700;cursor:pointer;color:var(--ink-2);font-size:13px;line-height:1}
+
 /* ---- toast ---- */
 .ops-toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:60;
   background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:92vw}
