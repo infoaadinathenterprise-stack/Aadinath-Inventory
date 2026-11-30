@@ -8,8 +8,9 @@ import History from '../_views/stock/History';
 import Audit from '../_views/stock/Audit';
 import Images from '../_views/stock/Images';
 import Labels from '../_views/stock/Labels';
+import Boxes from '../_views/stock/Boxes';
 
-type Tab = 'catalogue' | 'images' | 'labels' | 'history' | 'audit';
+type Tab = 'catalogue' | 'boxes' | 'images' | 'labels' | 'history' | 'audit';
 
 export default function StockPage() {
   const [role, setRole] = useState<UserRole>('admin');
@@ -18,11 +19,12 @@ export default function StockPage() {
   useEffect(() => {
     setRole((localStorage.getItem(ROLE_KEY) as UserRole) || 'admin');
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (['catalogue', 'images', 'labels', 'history', 'audit'].includes(t ?? '')) setTab(t as Tab);
+    if (['catalogue', 'boxes', 'images', 'labels', 'history', 'audit'].includes(t ?? '')) setTab(t as Tab);
   }, []);
 
   const tabs: { id: Tab; label: string; admin?: boolean }[] = [
     { id: 'catalogue', label: 'Catalogue' },
+    { id: 'boxes', label: 'Boxes', admin: true },
     { id: 'images', label: 'Images', admin: true },
     { id: 'labels', label: 'Labels', admin: true },
     { id: 'history', label: 'History', admin: true },
@@ -37,6 +39,7 @@ export default function StockPage() {
         {visible.map(t => <button key={t.id} className={active === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
       {active === 'catalogue' && <Catalogue role={role} />}
+      {active === 'boxes' && <Boxes />}
       {active === 'images' && <Images />}
       {active === 'labels' && <Labels />}
       {active === 'history' && <History />}

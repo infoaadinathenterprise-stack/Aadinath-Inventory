@@ -68,6 +68,11 @@ export async function reconcileBoxes(productId: number, locationId: number): Pro
   if (error) throw new Error(error.message);
 }
 
+export async function voidBox(boxId: number): Promise<void> {
+  const { error } = await supabase.rpc('void_box', { p_box_id: boxId });
+  if (error) throw new Error(error.message);
+}
+
 export async function approveRequest(requestId: number): Promise<void> {
   const { error } = await supabase.rpc('approve_stock_request', { p_request_id: requestId });
   if (error) throw new Error(error.message);

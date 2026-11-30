@@ -76,6 +76,20 @@ begin
 end $$;
 grant execute on function public.reconcile_boxes(integer, integer) to authenticated;
 
+-- 4) Voiding now works on a partly-sold ('open') box too, not just 'sealed'.
+--    Voiding only removes the box label; its remaining pieces stay in the piece
+--    stock as loose (quantity is untouched).
+create or replace function public.void_box(p_box_id bigint)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(public.app_role(), '') <> 'admin' then
+    raise exception 'Admins only' using errcode = '42501';
+  end if;
+  update product_boxes set status = 'void' where box_id = p_box_id and status in ('sealed', 'open');
+end $$;
+grant execute on function public.void_box(bigint) to authenticated;
+
 -- To undo:
 --   drop function if exists public.reconcile_boxes(integer, integer);
 --   drop function if exists public.deplete_box(bigint, integer);
