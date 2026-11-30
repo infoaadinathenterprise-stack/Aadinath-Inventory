@@ -4,13 +4,14 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { stockTxn, type StockOp } from '@/lib/stockActions';
+import { uploadReceipt, receiptLink } from '@/lib/deliveryReceipt';
 import { DEFAULT_COMPANY_ID } from '@/lib/types';
 
 import { localDay } from '@/lib/day';
 const fmtKsh = (n: number | null | undefined) => n == null ? '—' : 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 const todayISO = () => localDay();
 
-interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null; transporter_id: number | null; delivery_charge: number | null }
+interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null; transporter_id: number | null; delivery_charge: number | null; bill_image_url: string | null }
 interface PItem { id: number; purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; location_id: number | null; discount_pct: number | null; tax_inclusive: boolean | null }
 interface Line { key: number; productId: number | ''; qty: string; price: string; disc: string }
 
@@ -53,13 +54,15 @@ export default function Purchases() {
   const [transporterId, setTransporterId] = useState<number | ''>('');
   const [deliveryCharge, setDeliveryCharge] = useState('');
   const [vatIncl, setVatIncl] = useState(true);
+  const [billFile, setBillFile] = useState<File | null>(null);
+  const [billUrl, setBillUrl] = useState<string | null>(null);
   const [lines, setLines] = useState<Line[]>([{ key: 1, productId: '', qty: '1', price: '', disc: '' }]);
   const [saving, setSaving] = useState(false);
   const nextKey = useRef(2);
 
   const load = useCallback(async () => {
     const [p, s, it, tr] = await Promise.all([
-      supabase.from('purchases').select('purchase_id, supplier_id, purchase_date, total_amount, status, notes, transporter_id, delivery_charge').order('purchase_id', { ascending: false }).limit(100),
+      supabase.from('purchases').select('purchase_id, supplier_id, purchase_date, total_amount, status, notes, transporter_id, delivery_charge, bill_image_url').order('purchase_id', { ascending: false }).limit(100),
       supabase.from('suppliers').select('supplier_id, supplier_name').eq('active_status', true).order('supplier_name'),
       supabase.from('purchase_items').select('id, purchase_id, product_id, quantity, unit_price, total_price, location_id, discount_pct, tax_inclusive').limit(2000),
       supabase.from('transporters').select('transporter_id, transporter_name').eq('active_status', true).order('transporter_name'),
@@ -72,6 +75,10 @@ export default function Purchases() {
   }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!locId && locations.length) setLocId(locations[0].location_id); }, [locations, locId]);
+  useEffect(() => {
+    const row = detail == null ? null : purchases.find(p => p.purchase_id === detail);
+    if (row?.bill_image_url) receiptLink(row.bill_image_url).then(setBillUrl); else setBillUrl(null);
+  }, [detail, purchases]);
 
   const supName = (id: number | null) => suppliers.find(s => s.id === id)?.name ?? (id == null ? 'No supplier' : `#${id}`);
   const prodName = (id: number) => products.find(p => p.product_id === id)?.product_name ?? `#${id}`;
@@ -95,7 +102,7 @@ export default function Purchases() {
   function setLine(key: number, patch: Partial<Line>) { setLines(ls => ls.map(l => l.key === key ? { ...l, ...patch } : l)); }
   function addLine() { setLines(ls => [...ls, { key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
   function rmLine(key: number) { setLines(ls => ls.length === 1 ? ls : ls.filter(l => l.key !== key)); }
-  function resetForm() { setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
+  function resetForm() { setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
 
   async function save() {
     const items = lines.filter(l => l.productId !== '' && (parseInt(l.qty) || 0) > 0);
@@ -128,6 +135,11 @@ export default function Purchases() {
         if (l.price) await supabase.from('products').update({ buying_price: parseFloat(l.price) }).eq('product_id', Number(l.productId));
       }
       if (ops.length) await stockTxn(ops);
+
+      if (billFile) {
+        try { const path = await uploadReceipt(pid, billFile); await supabase.from('purchases').update({ bill_image_url: path }).eq('purchase_id', pid); }
+        catch (e) { show(e instanceof Error ? `Saved, but bill image failed: ${e.message}` : 'Saved, bill image failed', false); }
+      }
 
       show(`Purchase #${pid} recorded · ${fmtKsh(total)}`, true);
       setOpen(false); resetForm(); load(); refresh();
@@ -236,6 +248,8 @@ export default function Purchases() {
               <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer', marginTop: 12 }}>
                 <input type="checkbox" checked={vatIncl} onChange={e => setVatIncl(e.target.checked)} /> Prices include 16% VAT
               </label>
+              <div className="ops-field" style={{ marginTop: 10 }}><label>Bill / invoice photo {billFile && <span style={{ color: 'var(--teal)' }}>· {billFile.name}</span>}</label>
+                <input type="file" accept="image/*" onChange={e => setBillFile(e.target.files?.[0] ?? null)} style={{ fontSize: 13 }} /></div>
               <div style={{ marginTop: 10, borderTop: '1px solid var(--line-2)', paddingTop: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--ink-2)' }}><span>Subtotal</span><span className="mono">{fmtKsh(subtotal)}</span></div>
                 {delivery > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}><span>Delivery</span><span className="mono">{fmtKsh(delivery)}</span></div>}
@@ -283,6 +297,7 @@ export default function Purchases() {
                 </table>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, fontWeight: 800, fontSize: 16 }}><span>Total</span><span className="mono">{fmtKsh(detailRow.total_amount)}</span></div>
+              {detailRow.bill_image_url && <div style={{ marginTop: 12 }}>{billUrl ? <a href={billUrl} target="_blank" rel="noreferrer" className="ops-btn" style={{ textDecoration: 'none' }}>🧾 View bill photo</a> : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>loading bill…</span>}</div>}
             </div>
             <div className="mf">
               {!confirmDel ? (
