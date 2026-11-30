@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { useProductComponents } from '@/lib/hooks/useProductComponents';
 import { stockTxn, type StockOp } from '@/lib/stockActions';
+import { buildTransferOps } from '@/lib/stockAdjust';
 import { productImageDataUrl } from '@/lib/productImage';
 import type { Product } from '@/lib/types';
 import {
@@ -24,6 +25,13 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
   const toastT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Move stock between stores, right from the POS
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [mvPid, setMvPid] = useState<number | ''>('');
+  const [mvFrom, setMvFrom] = useState(0);
+  const [mvTo, setMvTo] = useState(0);
+  const [mvQty, setMvQty] = useState('1');
+  const [mvBusy, setMvBusy] = useState(false);
 
   useEffect(() => { if (!locationId && locations.length) setLocationId(locations[0].location_id); }, [locations, locationId]);
   const locName = locations.find(l => l.location_id === locationId)?.location_name ?? '';
@@ -141,16 +149,46 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     } finally { setProcessing(false); }
   }
 
+  function openMove() {
+    const other = locations.find(l => l.location_id !== locationId);
+    setMvFrom(locationId);
+    setMvTo(other?.location_id ?? locationId);
+    setMvPid(''); setMvQty('1'); setMoveOpen(true);
+  }
+  const mvProd = mvPid === '' ? null : products.find(p => p.product_id === mvPid) ?? null;
+  const mvAvail = mvProd ? (stockByLoc[mvFrom]?.[mvProd.product_id] ?? 0) + (boxByLoc[mvFrom]?.[mvProd.product_id] ?? 0) * (mvProd.pieces_per_box ?? 0) : 0;
+  async function doMove() {
+    if (!mvProd) { showToast('Pick a product', false); return; }
+    if (mvFrom === mvTo) { showToast('Pick two different stores', false); return; }
+    const qty = parseInt(mvQty) || 0;
+    if (qty <= 0) { showToast('Enter a quantity', false); return; }
+    setMvBusy(true);
+    try {
+      const srcPcs = stockByLoc[mvFrom]?.[mvProd.product_id] ?? 0;
+      const srcBx = boxByLoc[mvFrom]?.[mvProd.product_id] ?? 0;
+      const toName = locations.find(l => l.location_id === mvTo)?.location_name ?? '';
+      const fromName = locations.find(l => l.location_id === mvFrom)?.location_name ?? '';
+      const ops = buildTransferOps(mvProd, mvFrom, mvTo, qty, srcPcs, srcBx, `POS move: ${fromName} → ${toName}`);
+      await stockTxn(ops);
+      showToast(`Moved ${qty} ${mvProd.product_name} → ${toName}`, true);
+      setMoveOpen(false); refresh();
+    } catch (e) { showToast(e instanceof Error ? e.message : 'Move failed', false); }
+    finally { setMvBusy(false); }
+  }
+
   if (loading && products.length === 0) return <div className="ops-spin" />;
 
   return (
     <>
       {/* location tabs */}
-      <div className="ops-chips" style={{ marginBottom: 12 }}>
-        {locations.map(l => (
-          <button key={l.location_id} className={`ops-chip${l.location_id === locationId ? ' on' : ''}`}
-            onClick={() => { setLocationId(l.location_id); setCategory('All'); }}>{l.location_name}</button>
-        ))}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+        <div className="ops-chips" style={{ marginBottom: 0 }}>
+          {locations.map(l => (
+            <button key={l.location_id} className={`ops-chip${l.location_id === locationId ? ' on' : ''}`}
+              onClick={() => { setLocationId(l.location_id); setCategory('All'); }}>{l.location_name}</button>
+          ))}
+        </div>
+        <button className="ops-btn" onClick={openMove}>⇄ Move stock</button>
       </div>
 
       <div className="ops-pos">
@@ -231,6 +269,32 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
           </div>
         </div>
       </div>
+
+      {moveOpen && (
+        <div className="ops-overlay" onClick={() => setMoveOpen(false)}>
+          <div className="ops-modal" onClick={e => e.stopPropagation()}>
+            <div className="mh"><h3>Move stock between stores</h3><button className="x" onClick={() => setMoveOpen(false)}>×</button></div>
+            <div className="mb">
+              <div className="ops-field"><label>Product</label>
+                <select value={mvPid} onChange={e => setMvPid(e.target.value === '' ? '' : Number(e.target.value))}>
+                  <option value="">Select product…</option>
+                  {products.filter(p => p.active_status !== false).map(p => <option key={p.product_id} value={p.product_id}>{p.product_name}</option>)}
+                </select>
+              </div>
+              <div className="ops-grid-2">
+                <div className="ops-field"><label>From</label><select value={mvFrom} onChange={e => setMvFrom(Number(e.target.value))}>{locations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}</select></div>
+                <div className="ops-field"><label>To</label><select value={mvTo} onChange={e => setMvTo(Number(e.target.value))}>{locations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}</select></div>
+              </div>
+              <div className="ops-field"><label>Quantity (pieces){mvProd ? ` · ${mvAvail} available at source` : ''}</label>
+                <input type="number" min="1" value={mvQty} onChange={e => setMvQty(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
+            </div>
+            <div className="mf">
+              <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setMoveOpen(false)}>Cancel</button>
+              <button className="ops-btn primary" style={{ flex: 1, justifyContent: 'center' }} disabled={mvBusy} onClick={doMove}>{mvBusy ? 'Moving…' : 'Move stock'}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}
     </>
