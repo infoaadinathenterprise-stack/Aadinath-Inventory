@@ -19,7 +19,19 @@ All **5 hubs are built, wired to real local data, and tested in the browser**, i
 - ✅ **Responsive** — mobile nav drawer + stacked layouts verified at 375px
 - ✅ **Local-day fix** — business day matches the Kenya clock
 
-**Remaining polish (not blocking):** POS extras — camera/webcam barcode scan, sealed-box (whole-box) selling via `sell_boxes`, in-POS move/transfer, price-memory, VAT line; WiFi label-relay printing; purchase edit/delete + bill images + delivery charge/transporter + overpay flag; per-location low-stock detail; choice-group option picker UI at POS.
+### Polish round (done)
+- ✅ POS **VAT (16% inclusive)** breakdown line in the sale totals
+- ✅ POS **camera barcode scanner** (ops-styled, zxing, back camera + TRY_HARDER) with always-on manual fallback
+- ✅ POS **move stock between stores** (atomic transfer, shows available at source)
+- ✅ Purchases **detail drawer**, **delete with atomic stock reversal** (fails safe if goods already sold), **overpay flag** (inline + row/drawer badges vs median unit cost)
+- ✅ Dashboard **per-location breakdown** on every low-stock row (zeros in red)
+
+### Deferred (documented — no data / hardware / footgun, not built to avoid speculative code)
+- **Sealed-box selling via `sell_boxes`**: `product_boxes` is empty and the whole chain (create sealed boxes in Labels → box barcode → scan → sell) would have nothing to exercise. Normal box selling already works via the piece/box unit toggle.
+- **Choice-group option picker**: no `product_components` row sets `choice_group` (all components always-deduct), so a picker would have no data to drive it.
+- **Purchase edit (item-level) + bill images + delivery/transporter**: item-level edit needs risky stock reconciliation; delete+re-record is the safe path (metadata-only edit not worth the surface). Bill-image upload mirrors the Stock Images uploader if wanted.
+- **WiFi label-relay printing** (`print_relay_status`) and **live camera decode**: require real relay/camera hardware to verify; UI is wired but can't be exercised in the pane.
+- **Price memory**: silently overwriting the catalogue price on every sale is a footgun; skipped unless made an explicit opt-in.
 
 ---
 
