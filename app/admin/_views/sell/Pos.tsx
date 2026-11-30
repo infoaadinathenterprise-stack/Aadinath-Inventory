@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { useProductComponents } from '@/lib/hooks/useProductComponents';
-import { stockTxn, depleteBox, reconcileBoxes, type StockOp } from '@/lib/stockActions';
+import { stockTxn, depleteBoxItem, reconcileBoxes, type StockOp } from '@/lib/stockActions';
 import { buildTransferOps } from '@/lib/stockAdjust';
 import { supabase } from '@/lib/supabase';
 import OpsScanner from './OpsScanner';
@@ -37,6 +37,8 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const [mvQty, setMvQty] = useState('1');
   const [mvBusy, setMvBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [boxPick, setBoxPick] = useState<{ boxId: number; items: { product_id: number; pcs: number }[] } | null>(null);
+  const [pickQty, setPickQty] = useState<Record<number, string>>({});
 
   useEffect(() => { if (!locationId && locations.length) setLocationId(locations[0].location_id); }, [locations, locationId]);
   const locName = locations.find(l => l.location_id === locationId)?.location_name ?? '';
@@ -127,23 +129,47 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   }
   function removeLine(lineId: number) { setCart(prev => prev.filter(c => c.lineId !== lineId)); }
 
-  // Scan a box sticker "BX<box_id>": sell pieces FROM that specific box. The box
-  // keeps its identity and its remaining count draws down (editable qty, capped
-  // at what's left in the box).
+  // Add one product (from a scanned box) as a cart line. The box keeps its
+  // identity; qty is capped at what's left of that product in the box.
+  function addBoxLine(boxId: number, productId: number, boxPcs: number, qty: number) {
+    const p = products.find(x => x.product_id === productId);
+    if (!p) return;
+    setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: defaultUnticked(componentMap[p.product_id] ?? []), boxId, boxPcs }]);
+  }
+
+  // Scan a box sticker "BX<box_id>": a box can hold several products. One product
+  // → add it straight; several → open a picker to choose what to sell from it.
   async function addScannedBox(boxId: number) {
-    if (cart.some(c => c.boxId === boxId)) { showToast(`Box #${boxId} already in the sale`, false); return; }
-    const { data, error } = await supabase.from('product_boxes').select('box_id, product_id, pcs, status, location_id').eq('box_id', boxId).maybeSingle();
-    if (error || !data) { showToast(`No box #${boxId}`, false); return; }
-    if (data.status !== 'sealed' && data.status !== 'open') { showToast(`Box #${boxId} is ${data.status}`, false); return; }
-    if (data.pcs <= 0) { showToast(`Box #${boxId} is empty`, false); return; }
-    if (data.location_id != null && data.location_id !== locationId) {
-      const where = locations.find(l => l.location_id === data.location_id)?.location_name ?? `location ${data.location_id}`;
+    const { data: box } = await supabase.from('product_boxes').select('box_id, status, location_id').eq('box_id', boxId).maybeSingle();
+    if (!box) { showToast(`No box #${boxId}`, false); return; }
+    if (box.status !== 'sealed' && box.status !== 'open') { showToast(`Box #${boxId} is ${box.status}`, false); return; }
+    if (box.location_id != null && box.location_id !== locationId) {
+      const where = locations.find(l => l.location_id === box.location_id)?.location_name ?? `location ${box.location_id}`;
       showToast(`Box #${boxId} is at ${where} — switch to that store`, false); return;
     }
-    const p = products.find(x => x.product_id === data.product_id);
-    if (!p) { showToast(`Box #${boxId}: product missing`, false); return; }
-    setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: data.pcs, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: defaultUnticked(componentMap[p.product_id] ?? []), boxId, boxPcs: data.pcs }]);
-    showToast(`Box #${boxId} — ${p.product_name} · ${data.pcs} left`, true);
+    const { data: its } = await supabase.from('box_items').select('product_id, pcs').eq('box_id', boxId);
+    const live = (its ?? []).filter(i => i.pcs > 0);
+    if (live.length === 0) { showToast(`Box #${boxId} is empty`, false); return; }
+    if (live.length === 1) {
+      const already = cart.filter(c => c.boxId === boxId && c.product.product_id === live[0].product_id).reduce((s, c) => s + c.qty, 0);
+      const left = live[0].pcs - already;
+      if (left <= 0) { showToast(`Box #${boxId} already in the sale`, false); return; }
+      addBoxLine(boxId, live[0].product_id, live[0].pcs, left);
+      showToast(`Box #${boxId} — ${products.find(p => p.product_id === live[0].product_id)?.product_name} · ${left}`, true);
+      return;
+    }
+    setPickQty({}); setBoxPick({ boxId, items: live });
+  }
+  function confirmBoxPick() {
+    if (!boxPick) return;
+    let added = 0;
+    for (const it of boxPick.items) {
+      const n = parseInt(pickQty[it.product_id] || '0') || 0;
+      if (n > 0) { addBoxLine(boxPick.boxId, it.product_id, it.pcs, Math.min(n, it.pcs)); added++; }
+    }
+    if (added === 0) { showToast('Enter a quantity for at least one product', false); return; }
+    showToast(`Box #${boxPick.boxId} — added ${added} product${added === 1 ? '' : 's'}`, true);
+    setBoxPick(null);
   }
 
   function resolveScan(code: string) {
@@ -192,7 +218,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
       // down by what was sold from it, then reconcile every product's boxes to
       // its quantity so a plain piece sale also opens a box (oldest first).
       for (const line of cart) {
-        if (line.boxId) { try { await depleteBox(line.boxId, line.qty); } catch { /* reconcile below covers it */ } }
+        if (line.boxId) { try { await depleteBoxItem(line.boxId, line.product.product_id, line.qty); } catch { /* reconcile below covers it */ } }
       }
       for (const pid of Array.from(new Set(cart.map(c => c.product.product_id)))) {
         try { await reconcileBoxes(pid, locationId); } catch { /* non-fatal */ }
@@ -385,6 +411,32 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
       )}
 
       {scanOpen && <OpsScanner onScan={code => resolveScan(code)} onClose={() => setScanOpen(false)} />}
+
+      {boxPick && (
+        <div className="ops-overlay" onClick={() => setBoxPick(null)}>
+          <div className="ops-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 460 }}>
+            <div className="mh"><h3>Box #{boxPick.boxId} — what to sell</h3><button className="x" onClick={() => setBoxPick(null)}>×</button></div>
+            <div className="mb">
+              <p style={{ fontSize: 13, color: 'var(--ink-2)', marginBottom: 10 }}>This box holds several products. Enter how many pieces of each to sell.</p>
+              {boxPick.items.map(it => {
+                const p = products.find(x => x.product_id === it.product_id);
+                return (
+                  <div key={it.product_id} style={{ display: 'grid', gridTemplateColumns: '1fr 70px', gap: 10, alignItems: 'center', marginBottom: 8 }}>
+                    <div><div style={{ fontWeight: 600, fontSize: 13 }}>{p?.product_name ?? `#${it.product_id}`}</div><div style={{ fontSize: 12, color: 'var(--ink-3)' }}>{it.pcs} in box</div></div>
+                    <input type="number" min="0" max={it.pcs} value={pickQty[it.product_id] ?? ''} placeholder="0" onWheel={e => e.currentTarget.blur()}
+                      onChange={e => setPickQty(q => ({ ...q, [it.product_id]: e.target.value }))}
+                      style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', fontFamily: 'inherit', textAlign: 'center' }} />
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mf">
+              <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setBoxPick(null)}>Cancel</button>
+              <button className="ops-btn primary" style={{ flex: 1, justifyContent: 'center' }} onClick={confirmBoxPick}>Add to sale</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}
     </>

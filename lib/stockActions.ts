@@ -68,6 +68,15 @@ export async function reconcileBoxes(productId: number, locationId: number): Pro
   if (error) throw new Error(error.message);
 }
 
+// Multi-product boxes (see supabase/30_box_items.sql): sell `qty` pieces of one
+// product from one box. stock_txn handles stock_by_location; this draws the box
+// item down and closes the box when it empties. Returns the item's remaining pcs.
+export async function depleteBoxItem(boxId: number, productId: number, qty: number): Promise<number> {
+  const { data, error } = await supabase.rpc('deplete_box_item', { p_box_id: boxId, p_product_id: productId, p_qty: qty });
+  if (error) throw new Error(error.message);
+  return (data as number) ?? 0;
+}
+
 export async function voidBox(boxId: number): Promise<void> {
   const { error } = await supabase.rpc('void_box', { p_box_id: boxId });
   if (error) throw new Error(error.message);
