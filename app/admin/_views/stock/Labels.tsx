@@ -119,8 +119,8 @@ export default function Labels() {
         </div>
       </div>
 
-      {totalLabels === 0 ? <div className="ops-empty print-hide">Set a copy count on products to build the label sheet.</div> : (
-        <div>
+      {totalLabels === 0 ? <div className="ops-empty print-hide">Select products and set how many of each to print.</div> : (
+        <div className="print-only">
           {pages.map((page, pi) => (
             <div className="label-page" key={pi}>
               {page.map((p, i) => (

@@ -189,8 +189,11 @@ input[type="number"], .tabular-nums { font-variant-numeric: tabular-nums; }
   .label-price { font-size: 11px; }
 }
 
+.print-only { display: none !important; }
+
 @media print {
   .print-hide { display: none !important; }
+  .print-only { display: block !important; }
   .label-page {
     box-shadow: none !important;
     border-radius: 0 !important;
