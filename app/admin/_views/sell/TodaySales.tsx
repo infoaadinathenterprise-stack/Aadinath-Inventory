@@ -28,6 +28,9 @@ export default function TodaySales() {
   const [expanded, setExpanded] = useState<number | null>(null);
   const [wOpen, setWOpen] = useState(false);
   const [wAmt, setWAmt] = useState(''); const [wReason, setWReason] = useState('');
+  const [voidFor, setVoidFor] = useState<Sale | null>(null);
+  const [voidReason, setVoidReason] = useState(''); const [voidBusy, setVoidBusy] = useState(false);
+  const [delWId, setDelWId] = useState<number | null>(null);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const tt = useRef<ReturnType<typeof setTimeout> | null>(null);
   const show = (msg: string, ok: boolean) => { setToast({ msg, ok }); if (tt.current) clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 2800); };
@@ -89,18 +92,18 @@ export default function TodaySales() {
     setWAmt(''); setWReason(''); setWOpen(false); show('Withdrawal recorded', true); load();
   }
   async function delWithdrawal(id: number) {
-    if (!confirm('Delete this withdrawal?')) return;
     const { error } = await supabase.from('withdrawals').delete().eq('withdrawal_id', id);
     if (error) { show('Could not delete: ' + error.message, false); return; }
-    load();
+    setDelWId(null); show('Withdrawal deleted', true); load();
   }
-  async function voidSale(s: Sale) {
-    const reason = prompt(`Void sale #${s.sale_id} (${fmtKsh(s.total_amount)})?\nThis restocks the items and logs the void. Reason:`);
-    if (reason == null) return;
-    if (!reason.trim()) { show('A reason is required to void', false); return; }
-    const { error } = await supabase.rpc('void_sale', { p_sale_id: s.sale_id, p_reason: reason.trim() });
+  async function confirmVoid() {
+    if (!voidFor) return;
+    if (!voidReason.trim()) { show('A reason is required to void', false); return; }
+    setVoidBusy(true);
+    const { error } = await supabase.rpc('void_sale', { p_sale_id: voidFor.sale_id, p_reason: voidReason.trim() });
+    setVoidBusy(false);
     if (error) { show('Could not void: ' + error.message, false); return; }
-    show('Sale voided & items restocked', true); load();
+    setVoidFor(null); show('Sale voided & items restocked', true); load();
   }
 
   return (
@@ -139,7 +142,14 @@ export default function TodaySales() {
           <div className="ops-row" key={w.withdrawal_id}>
             <div style={{ flex: 1, minWidth: 0 }}><div className="nm">{w.reason || 'Cash out'}</div><div className="mt">{fmtTime(w.created_at)}{w.performed_by ? ` · ${w.performed_by}` : ''}</div></div>
             <span className="mono" style={{ fontWeight: 700, color: 'var(--amber)' }}>{fmtKsh(w.amount)}</span>
-            <button className="cx" style={{ marginLeft: 10 }} onClick={() => delWithdrawal(w.withdrawal_id)} aria-label="Delete">×</button>
+            {delWId === w.withdrawal_id ? (
+              <span style={{ display: 'inline-flex', gap: 6, marginLeft: 10, alignItems: 'center' }}>
+                <button className="ops-mini no" onClick={() => delWithdrawal(w.withdrawal_id)}>Delete</button>
+                <button className="link" onClick={() => setDelWId(null)}>Cancel</button>
+              </span>
+            ) : (
+              <button className="cx" style={{ marginLeft: 10 }} onClick={() => setDelWId(w.withdrawal_id)} aria-label="Delete">×</button>
+            )}
           </div>
         ))}
       </div>
@@ -188,7 +198,7 @@ export default function TodaySales() {
                         })}
                       </tbody>
                     </table>
-                    {!voided && <div style={{ padding: '10px 14px' }}><button className="ops-mini no" onClick={() => voidSale(s)}>Void this sale</button></div>}
+                    {!voided && <div style={{ padding: '10px 14px' }}><button className="ops-mini no" onClick={() => { setVoidFor(s); setVoidReason(''); }}>Void this sale</button></div>}
                   </div>
                 )}
               </div>
@@ -196,6 +206,24 @@ export default function TodaySales() {
           })}
         </div>
       )}
+      {voidFor && (
+        <div className="ops-overlay" onClick={() => { if (!voidBusy) setVoidFor(null); }}>
+          <div className="ops-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
+            <div className="mh"><h3>Void sale #{voidFor.sale_id}</h3><button className="x" onClick={() => setVoidFor(null)}>×</button></div>
+            <div className="mb">
+              <p style={{ fontSize: 13, color: 'var(--ink-2)', marginBottom: 12 }}>Reverses {fmtKsh(voidFor.total_amount)}, restocks the items and logs the void. This cannot be undone.</p>
+              <div className="ops-field"><label>Reason (required)</label>
+                <input autoFocus value={voidReason} placeholder="e.g. customer returned, wrong item"
+                  onChange={e => setVoidReason(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') confirmVoid(); }} /></div>
+            </div>
+            <div className="mf">
+              <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} disabled={voidBusy} onClick={() => setVoidFor(null)}>Cancel</button>
+              <button className="ops-btn danger" style={{ flex: 1, justifyContent: 'center' }} disabled={voidBusy} onClick={confirmVoid}>{voidBusy ? 'Voiding…' : 'Void & restock'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}
     </>
   );
