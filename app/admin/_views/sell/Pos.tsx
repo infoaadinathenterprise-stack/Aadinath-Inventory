@@ -12,6 +12,7 @@ import type { Product } from '@/lib/types';
 import {
   type CartLine, type PosUnit, buildSellOps, buildSalePayload,
   defaultSellPrice, unitLabel, hasBulkUnit, maxForProduct,
+  defaultUnticked, choiceSellPrice,
 } from '@/lib/posSale';
 
 const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
@@ -89,8 +90,24 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
         return prev.map(c => c.lineId === ex.lineId ? { ...c, qty: c.qty + 1 } : c);
       }
       if (max < 1) { showToast(`No stock for ${p.product_name}`, false); return prev; }
-      return [...prev, { lineId: lineSeq.current++, product: p, qty: 1, unit: 'piece' as PosUnit, sellPrice: defaultSellPrice(p, 'piece'), unticked: [] }];
+      const comps = componentMap[p.product_id] ?? [];
+      const unticked = defaultUnticked(comps);
+      const cp = choiceSellPrice(comps, unticked);
+      return [...prev, { lineId: lineSeq.current++, product: p, qty: 1, unit: 'piece' as PosUnit, sellPrice: cp ?? defaultSellPrice(p, 'piece'), unticked }];
     });
+  }
+
+  // Pick one alternative within a choice-group for a cart line: untick the other
+  // members of that group, keep the chosen one, and apply the option's price.
+  function setChoice(lineId: number, group: string, chosenId: number) {
+    setCart(prev => prev.map(c => {
+      if (c.lineId !== lineId) return c;
+      const comps = componentMap[c.product.product_id] ?? [];
+      const groupIds = comps.filter(x => x.choice_group === group).map(x => x.component_product_id);
+      const unticked = [...c.unticked.filter(id => !groupIds.includes(id)), ...groupIds.filter(id => id !== chosenId)];
+      const cp = choiceSellPrice(comps, unticked);
+      return { ...c, unticked, sellPrice: cp ?? defaultSellPrice(c.product, c.unit) };
+    }));
   }
 
   function setQty(lineId: number, qty: number) {
@@ -125,7 +142,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     }
     const p = products.find(x => x.product_id === data.product_id);
     if (!p) { showToast(`Box #${boxId}: product missing`, false); return; }
-    setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: data.pcs, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: [], boxId, boxPcs: data.pcs }]);
+    setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: data.pcs, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: defaultUnticked(componentMap[p.product_id] ?? []), boxId, boxPcs: data.pcs }]);
     showToast(`Box #${boxId} — ${p.product_name} · ${data.pcs} left`, true);
   }
 
@@ -145,7 +162,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     if (!((sm[p.product_id] || 0) > 0 || (bm[p.product_id] || 0) > 0)) { showToast(`Not in ${locName}: ${p.product_name}`, false); return; }
     if (legacy) {
       const pcs = parseInt(legacy[2], 10);
-      setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: pcs, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: [] }]);
+      setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: pcs, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: defaultUnticked(componentMap[p.product_id] ?? []) }]);
       showToast(`${p.product_name} · ${pcs} pcs`, true); return;
     }
     addToCart(p);
@@ -276,7 +293,31 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
                     <div className="cn">{c.product.product_name}</div>
                     {c.boxId ? (
                       <div className="cmeta"><span className="ops-tag teal">Box #{c.boxId}</span> selling {c.qty} of {c.boxPcs} in box</div>
-                    ) : comps.length > 0 && <div className="cmeta">auto-deducts {comps.length} component{comps.length === 1 ? '' : 's'}</div>}
+                    ) : comps.length > 0 && (() => {
+                      const groups = Array.from(new Set(comps.filter(x => x.choice_group).map(x => x.choice_group as string)));
+                      const always = comps.filter(x => !x.choice_group).length;
+                      return (
+                        <>
+                          {always > 0 && <div className="cmeta">auto-deducts {always} component{always === 1 ? '' : 's'}</div>}
+                          {groups.map(g => {
+                            const opts = comps.filter(x => x.choice_group === g);
+                            return (
+                              <div className="cmeta" key={g} style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+                                <span style={{ color: 'var(--ink-3)', textTransform: 'capitalize' }}>{g}:</span>
+                                {opts.map(o => {
+                                  const on = !c.unticked.includes(o.component_product_id);
+                                  return (
+                                    <button key={o.component_product_id} className={`utog${on ? ' on' : ''}`} onClick={() => setChoice(c.lineId, g, o.component_product_id)}>
+                                      {products.find(x => x.product_id === o.component_product_id)?.product_name ?? `#${o.component_product_id}`}{o.price != null ? ` · ${fmtKsh(o.price)}` : ''}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })}
+                        </>
+                      );
+                    })()}
                     <div className="cq">
                       <button className="qb" onClick={() => setQty(c.lineId, c.qty - 1)}>−</button>
                       {c.boxId ? (

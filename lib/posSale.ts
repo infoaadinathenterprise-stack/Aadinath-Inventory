@@ -42,6 +42,30 @@ export function unitLabel(p: Product, u: PosUnit): string {
 
 export function hasBulkUnit(p: Product): boolean { return (p.pieces_per_box ?? 0) > 0; }
 
+type Comp = { component_product_id: number; quantity: number; choice_group: string | null; price: number | null };
+
+// Default component selection for a product: untick all-but-the-first alternative
+// in each choice-group (always-deduct components stay ticked). Returns the
+// unticked component ids, so only one option per group is deducted by default.
+export function defaultUnticked(comps: Comp[]): number[] {
+  const byGroup: Record<string, number[]> = {};
+  for (const c of comps) if (c.choice_group) (byGroup[c.choice_group] ??= []).push(c.component_product_id);
+  const out: number[] = [];
+  for (const ids of Object.values(byGroup)) ids.slice(1).forEach(id => out.push(id));
+  return out;
+}
+
+// Sell price implied by the picked choice-group options (exactly one ticked per
+// group, carrying a price). Null when no picked option has a price, so the
+// caller keeps the base price.
+export function choiceSellPrice(comps: Comp[], unticked: number[]): number | null {
+  const byGroup: Record<string, Comp[]> = {};
+  for (const c of comps) if (c.choice_group && !unticked.includes(c.component_product_id)) (byGroup[c.choice_group] ??= []).push(c);
+  const picks = Object.values(byGroup).filter(g => g.length === 1).map(g => g[0]).filter(c => c.price != null);
+  if (picks.length === 0) return null;
+  return picks.reduce((s, c) => s + (c.price ?? 0), 0);
+}
+
 export function defaultSellPrice(p: Product, unit: PosUnit): number | null {
   if (unit === 'box') {
     if (p.box_selling_price != null) return p.box_selling_price;
