@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import JsBarcode from 'jsbarcode';
 import { useProducts } from '@/lib/hooks/useProducts';
 import type { Product } from '@/lib/types';
+import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings, savePrinterSettings } from '@/lib/wifiPrint';
 
 function Barcode({ value }: { value: string }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -22,6 +23,13 @@ export default function Labels() {
   const { products, loading } = useProducts();
   const [search, setSearch] = useState('');
   const [sel, setSel] = useState<Record<number, number>>({});
+  // WiFi printing
+  const [preset, setPreset] = useState<string>('40x30');
+  const [printerIp, setPrinterIp] = useState('');
+  const [printerPort, setPrinterPort] = useState('9100');
+  const [sending, setSending] = useState(false);
+  const [wifiMsg, setWifiMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  useEffect(() => { loadPrinterSettings().then(s => { setPrinterIp(s.printerIp); setPrinterPort(s.printerPort); }); }, []);
 
   const active = useMemo(() => products.filter(p => p.active_status !== false), [products]);
   const list = useMemo(() => {
@@ -39,6 +47,26 @@ export default function Labels() {
 
   function setCopies(pid: number, n: number) { setSel(s => { const next = { ...s }; if (n <= 0) delete next[pid]; else next[pid] = n; return next; }); }
 
+  const sendWifi = useCallback(async () => {
+    const items = Object.entries(sel).map(([pid, copies]) => ({ product: active.find(p => p.product_id === Number(pid)), copies }))
+      .filter((x): x is { product: Product; copies: number } => !!x.product);
+    if (items.length === 0) return;
+    const pr = LABEL_PRESETS.find(p => p.key === preset) ?? LABEL_PRESETS[0];
+    setSending(true); setWifiMsg(null);
+    try {
+      await savePrinterSettings(printerIp, printerPort);
+      const jobs = await buildLabelJobs(items, pr.widthMm, pr.heightMm);
+      const count = jobs.reduce((n, j) => n + j.copies, 0);
+      const jobId = await queuePrintJob(jobs, printerIp, parseInt(printerPort) || 9100);
+      setWifiMsg({ text: `Sent ${count} label${count === 1 ? '' : 's'} — waiting for the printer…`, ok: true });
+      const res = await waitForPrintJob(jobId);
+      if (res?.status === 'done') setWifiMsg({ text: `Printed ${count} label${count === 1 ? '' : 's'} ✓`, ok: true });
+      else if (res?.status === 'failed') setWifiMsg({ text: `Printer error: ${res.message ?? 'failed'}`, ok: false });
+      else setWifiMsg({ text: 'Queued — the printer PC has not reported back yet. Check the relay.', ok: false });
+    } catch (e) { setWifiMsg({ text: e instanceof Error ? e.message : 'Could not send to printer', ok: false }); }
+    finally { setSending(false); }
+  }, [sel, active, preset, printerIp, printerPort]);
+
   if (loading && products.length === 0) return <div className="ops-spin" />;
 
   return (
@@ -49,6 +77,18 @@ export default function Labels() {
           {totalLabels > 0 && <button className="ops-btn" onClick={() => setSel({})}>Clear</button>}
           <button className="ops-btn primary" disabled={totalLabels === 0} onClick={() => window.print()}>Print {totalLabels || ''}</button>
         </div>
+      </div>
+
+      <div className="ops-card print-hide" style={{ marginBottom: 16, padding: 14 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <div className="ops-field" style={{ margin: 0 }}><label>🖨️ WiFi printer · label size</label>
+            <select value={preset} onChange={e => setPreset(e.target.value)}>{LABEL_PRESETS.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}</select></div>
+          <div className="ops-field" style={{ margin: 0 }}><label>Printer IP</label><input value={printerIp} onChange={e => setPrinterIp(e.target.value)} placeholder="e.g. 192.168.1.50 or usb" style={{ width: 150 }} /></div>
+          <div className="ops-field" style={{ margin: 0 }}><label>Port</label><input value={printerPort} onChange={e => setPrinterPort(e.target.value)} style={{ width: 70 }} /></div>
+          <button className="ops-btn primary" disabled={totalLabels === 0 || sending} onClick={sendWifi}>{sending ? 'Sending…' : `Send ${totalLabels || ''} to WiFi printer`}</button>
+        </div>
+        {wifiMsg && <div style={{ marginTop: 8, fontSize: 13, color: wifiMsg.ok ? 'var(--green)' : 'var(--red)' }}>{wifiMsg.text}</div>}
+        <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--ink-3)' }}>Sends the selected labels (DataMatrix of the SKU + name) to the relay on the shop PC. Relay status is in People &amp; Settings → Printer.</div>
       </div>
 
       <div className="print-hide">
