@@ -86,6 +86,8 @@
 .ops-btn:hover{border-color:#cfd6df}
 .ops-btn.primary{background:var(--teal);border-color:var(--teal);color:#fff}
 .ops-btn.primary:hover{background:var(--teal-600)}
+.ops-btn.danger{background:var(--red);border-color:var(--red);color:#fff}
+.ops-btn.danger:hover{filter:brightness(.93)}
 .ops-btn:disabled{opacity:.5;cursor:not-allowed}
 
 /* ---- page head ---- */

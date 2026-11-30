@@ -11,14 +11,36 @@ const fmtKsh = (n: number | null | undefined) => n == null ? '—' : 'Ksh ' + Ma
 const todayISO = () => localDay();
 
 interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null }
+interface PItem { id: number; purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; location_id: number | null }
 interface Line { key: number; productId: number | ''; qty: string; price: string }
+
+// median unit cost across all recorded purchases, per product
+function computeMedians(items: PItem[]): Record<number, number> {
+  const byProd: Record<number, number[]> = {};
+  for (const it of items) {
+    if (it.unit_price == null || it.unit_price <= 0) continue;
+    (byProd[it.product_id] ??= []).push(it.unit_price);
+  }
+  const out: Record<number, number> = {};
+  for (const [pid, arr] of Object.entries(byProd)) {
+    arr.sort((a, b) => a - b);
+    const mid = Math.floor(arr.length / 2);
+    out[Number(pid)] = arr.length % 2 ? arr[mid] : (arr[mid - 1] + arr[mid]) / 2;
+  }
+  return out;
+}
+const OVERPAY_FACTOR = 1.15; // 15% above the median flags as overpay
 
 export default function Purchases() {
   const { products, locations, refresh } = useProducts();
   const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
+  const [allItems, setAllItems] = useState<PItem[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: number; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<number | null>(null);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const tt = useRef<ReturnType<typeof setTimeout> | null>(null);
   const show = useCallback((msg: string, ok: boolean) => { setToast({ msg, ok }); if (tt.current) clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 2800); }, []);
@@ -32,19 +54,32 @@ export default function Purchases() {
   const nextKey = useRef(2);
 
   const load = useCallback(async () => {
-    const [p, s] = await Promise.all([
+    const [p, s, it] = await Promise.all([
       supabase.from('purchases').select('purchase_id, supplier_id, purchase_date, total_amount, status, notes').order('purchase_id', { ascending: false }).limit(100),
       supabase.from('suppliers').select('supplier_id, supplier_name').eq('active_status', true).order('supplier_name'),
+      supabase.from('purchase_items').select('id, purchase_id, product_id, quantity, unit_price, total_price, location_id').limit(2000),
     ]);
     setPurchases((p.data ?? []) as PurchaseRow[]);
     setSuppliers((s.data ?? []).map(r => ({ id: r.supplier_id, name: r.supplier_name })));
+    setAllItems((it.data ?? []) as PItem[]);
     setLoading(false);
   }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!locId && locations.length) setLocId(locations[0].location_id); }, [locations, locId]);
 
   const supName = (id: number | null) => suppliers.find(s => s.id === id)?.name ?? (id == null ? 'No supplier' : `#${id}`);
+  const prodName = (id: number) => products.find(p => p.product_id === id)?.product_name ?? `#${id}`;
+  const locName = (id: number | null) => id == null ? '—' : (locations.find(l => l.location_id === id)?.location_name ?? `Loc ${id}`);
   const total = useMemo(() => lines.reduce((s, l) => s + (parseFloat(l.price) || 0) * (parseInt(l.qty) || 0), 0), [lines]);
+
+  const medians = useMemo(() => computeMedians(allItems), [allItems]);
+  const itemsByPurchase = useMemo(() => {
+    const m: Record<number, PItem[]> = {};
+    for (const it of allItems) (m[it.purchase_id] ??= []).push(it);
+    return m;
+  }, [allItems]);
+  const isOverpay = useCallback((productId: number, unitPrice: number | null) =>
+    unitPrice != null && medians[productId] != null && unitPrice > medians[productId] * OVERPAY_FACTOR, [medians]);
 
   function setLine(key: number, patch: Partial<Line>) { setLines(ls => ls.map(l => l.key === key ? { ...l, ...patch } : l)); }
   function addLine() { setLines(ls => [...ls, { key: nextKey.current++, productId: '', qty: '1', price: '' }]); }
@@ -86,7 +121,32 @@ export default function Purchases() {
     finally { setSaving(false); }
   }
 
+  // Delete a purchase: reverse the goods-in from stock (atomic), then remove the
+  // purchase + its items. If the received goods have since been sold, the stock
+  // reversal fails and nothing is deleted.
+  async function removePurchase(pid: number) {
+    setBusy(true);
+    try {
+      const its = itemsByPurchase[pid] ?? [];
+      const ops: StockOp[] = its.map(it => {
+        const prod = products.find(p => p.product_id === it.product_id);
+        const ppb = prod?.pieces_per_box ?? 0;
+        const pieces = (prod?.unit_type === 'box' && ppb > 0) ? it.quantity * ppb : it.quantity;
+        const loc = it.location_id ?? locId;
+        return { product_id: it.product_id, location_id: loc, company_id: DEFAULT_COMPANY_ID, dq: -pieces, db: 0, mov_type: 'ADJUSTMENT_OUT', mov_qty: pieces, mov_from: loc, mov_to: null, reason: `Reversed purchase #${pid} (deleted)` };
+      });
+      if (ops.length) await stockTxn(ops);
+      await supabase.from('purchase_items').delete().eq('purchase_id', pid);
+      await supabase.from('purchases').delete().eq('purchase_id', pid);
+      show(`Purchase #${pid} deleted · stock reversed`, true);
+      setDetail(null); setConfirmDel(false); load(); refresh();
+    } catch (e) { show(e instanceof Error ? e.message : 'Could not delete — goods may already be sold', false); }
+    finally { setBusy(false); }
+  }
+
   const when = (iso: string | null) => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  const detailRow = detail == null ? null : purchases.find(p => p.purchase_id === detail);
+  const detailItems = detail == null ? [] : (itemsByPurchase[detail] ?? []);
 
   return (
     <>
@@ -100,22 +160,28 @@ export default function Purchases() {
       ) : (
         <div className="ops-tablewrap">
           <table className="ops-table">
-            <thead><tr><th>#</th><th>Supplier</th><th>Date</th><th className="num">Total</th><th>Status</th></tr></thead>
+            <thead><tr><th>#</th><th>Supplier</th><th>Date</th><th className="num">Total</th><th>Items</th><th></th></tr></thead>
             <tbody>
-              {purchases.map(p => (
-                <tr key={p.purchase_id}>
-                  <td className="mono">#{p.purchase_id}</td>
-                  <td style={{ fontWeight: 600 }}>{supName(p.supplier_id)}</td>
-                  <td>{when(p.purchase_date)}</td>
-                  <td className="num mono" style={{ fontWeight: 700 }}>{fmtKsh(p.total_amount)}</td>
-                  <td><span className={`ops-tag ${p.status === 'COMPLETED' ? 'green' : 'gray'}`}>{p.status}</span></td>
-                </tr>
-              ))}
+              {purchases.map(p => {
+                const its = itemsByPurchase[p.purchase_id] ?? [];
+                const over = its.some(it => isOverpay(it.product_id, it.unit_price));
+                return (
+                  <tr key={p.purchase_id} onClick={() => { setDetail(p.purchase_id); setConfirmDel(false); }} style={{ cursor: 'pointer' }}>
+                    <td className="mono">#{p.purchase_id}</td>
+                    <td style={{ fontWeight: 600 }}>{supName(p.supplier_id)}</td>
+                    <td>{when(p.purchase_date)}</td>
+                    <td className="num mono" style={{ fontWeight: 700 }}>{fmtKsh(p.total_amount)}</td>
+                    <td>{its.length}{over && <span className="ops-tag amber" style={{ marginLeft: 6 }}>overpay</span>}</td>
+                    <td className="num" style={{ color: 'var(--ink-3)' }}>›</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
 
+      {/* Record purchase modal */}
       {open && (
         <div className="ops-overlay" onClick={() => setOpen(false)}>
           <div className="ops-modal" onClick={e => e.stopPropagation()}>
@@ -129,16 +195,21 @@ export default function Purchases() {
               <label className="ops-lbl">Items</label>
               {lines.map(l => {
                 const prod = products.find(p => p.product_id === Number(l.productId));
+                const med = l.productId !== '' ? medians[Number(l.productId)] : undefined;
+                const over = isOverpay(Number(l.productId), parseFloat(l.price) || null);
                 return (
-                  <div key={l.key} style={{ display: 'grid', gridTemplateColumns: '1fr 64px 86px 28px', gap: 7, marginBottom: 7, alignItems: 'center' }}>
-                    <select value={l.productId} onChange={e => { const v = e.target.value === '' ? '' : Number(e.target.value); const pr = products.find(p => p.product_id === Number(v)); setLine(l.key, { productId: v, price: l.price || (pr?.buying_price != null ? String(pr.buying_price) : '') }); }}
-                      style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', fontFamily: 'inherit', fontSize: 13, background: 'var(--surface-2)' }}>
-                      <option value="">Select product…</option>
-                      {products.filter(p => p.active_status !== false).map(p => <option key={p.product_id} value={p.product_id}>{p.product_name}</option>)}
-                    </select>
-                    <input type="number" min="1" value={l.qty} onChange={e => setLine(l.key, { qty: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder="qty" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', fontFamily: 'inherit', textAlign: 'center' }} />
-                    <input type="number" min="0" value={l.price} onChange={e => setLine(l.key, { price: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder={prod?.buying_price != null ? String(prod.buying_price) : 'price'} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', fontFamily: 'inherit', textAlign: 'right' }} />
-                    <button className="cx" onClick={() => rmLine(l.key)} aria-label="Remove">×</button>
+                  <div key={l.key} style={{ marginBottom: 7 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 64px 86px 28px', gap: 7, alignItems: 'center' }}>
+                      <select value={l.productId} onChange={e => { const v = e.target.value === '' ? '' : Number(e.target.value); const pr = products.find(p => p.product_id === Number(v)); setLine(l.key, { productId: v, price: l.price || (pr?.buying_price != null ? String(pr.buying_price) : '') }); }}
+                        style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', fontFamily: 'inherit', fontSize: 13, background: 'var(--surface-2)' }}>
+                        <option value="">Select product…</option>
+                        {products.filter(p => p.active_status !== false).map(p => <option key={p.product_id} value={p.product_id}>{p.product_name}</option>)}
+                      </select>
+                      <input type="number" min="1" value={l.qty} onChange={e => setLine(l.key, { qty: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder="qty" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', fontFamily: 'inherit', textAlign: 'center' }} />
+                      <input type="number" min="0" value={l.price} onChange={e => setLine(l.key, { price: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder={prod?.buying_price != null ? String(prod.buying_price) : 'price'} style={{ border: `1px solid ${over ? 'var(--amber)' : 'var(--line)'}`, borderRadius: 8, padding: '8px', fontFamily: 'inherit', textAlign: 'right' }} />
+                      <button className="cx" onClick={() => rmLine(l.key)} aria-label="Remove">×</button>
+                    </div>
+                    {over && <div style={{ fontSize: 11, color: 'var(--amber)', marginTop: 3 }}>⚠ above usual cost (median {fmtKsh(med)})</div>}
                   </div>
                 );
               })}
@@ -152,6 +223,52 @@ export default function Purchases() {
           </div>
         </div>
       )}
+
+      {/* Purchase detail drawer */}
+      {detailRow && (
+        <div className="ops-overlay" onClick={() => { setDetail(null); setConfirmDel(false); }}>
+          <div className="ops-modal" onClick={e => e.stopPropagation()}>
+            <div className="mh"><h3>Purchase #{detailRow.purchase_id}</h3><button className="x" onClick={() => { setDetail(null); setConfirmDel(false); }}>×</button></div>
+            <div className="mb">
+              <div className="ops-grid-2" style={{ marginBottom: 12 }}>
+                <div><div className="ops-lbl">Supplier</div><div style={{ fontWeight: 600 }}>{supName(detailRow.supplier_id)}</div></div>
+                <div><div className="ops-lbl">Received</div><div>{when(detailRow.purchase_date)}</div></div>
+              </div>
+              <div className="ops-tablewrap">
+                <table className="ops-table">
+                  <thead><tr><th>Product</th><th>Into</th><th className="num">Qty</th><th className="num">Unit</th><th className="num">Total</th></tr></thead>
+                  <tbody>
+                    {detailItems.map(it => {
+                      const over = isOverpay(it.product_id, it.unit_price);
+                      return (
+                        <tr key={it.id}>
+                          <td style={{ fontWeight: 600 }}>{prodName(it.product_id)}</td>
+                          <td style={{ color: 'var(--ink-3)' }}>{locName(it.location_id)}</td>
+                          <td className="num mono">{it.quantity}</td>
+                          <td className="num mono">{fmtKsh(it.unit_price)}{over && <span className="ops-tag amber" style={{ marginLeft: 4 }}>overpay</span>}</td>
+                          <td className="num mono" style={{ fontWeight: 700 }}>{fmtKsh(it.total_price)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, fontWeight: 800, fontSize: 16 }}><span>Total</span><span className="mono">{fmtKsh(detailRow.total_amount)}</span></div>
+            </div>
+            <div className="mf">
+              {!confirmDel ? (
+                <button className="ops-btn danger" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setConfirmDel(true)}>Delete purchase</button>
+              ) : (
+                <>
+                  <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} disabled={busy} onClick={() => setConfirmDel(false)}>Cancel</button>
+                  <button className="ops-btn danger" style={{ flex: 1, justifyContent: 'center' }} disabled={busy} onClick={() => removePurchase(detailRow.purchase_id)}>{busy ? 'Deleting…' : 'Confirm — reverse stock & delete'}</button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}
     </>
   );

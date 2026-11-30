@@ -120,6 +120,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     return s + (c.sellPrice - costPer) * c.qty;
   }, 0);
   const anyMissingPrice = cart.some(c => c.sellPrice == null || c.sellPrice <= 0);
+  const vat = total * 16 / 116; // prices are VAT-inclusive (Kenya 16%)
 
   async function completeSale() {
     if (cart.length === 0) return;
@@ -219,6 +220,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
           <div className="ops-totals">
             <div className="ops-tl"><span>Subtotal</span><span className="mono">{fmtKsh(total)}</span></div>
             {estProfit !== 0 && <div className="ops-tl"><span>Est. profit</span><span className="mono" style={{ color: 'var(--green)' }}>+ {fmtKsh(estProfit)}</span></div>}
+            {total > 0 && <div className="ops-tl"><span>incl. VAT (16%)</span><span className="mono" style={{ color: 'var(--ink-3)' }}>{fmtKsh(vat)}</span></div>}
             <div className="ops-tl big"><span>Total</span><span className="mono">{fmtKsh(total)}</span></div>
           </div>
           <div className="ops-pay">
