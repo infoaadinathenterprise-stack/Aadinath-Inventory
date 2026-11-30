@@ -5,6 +5,7 @@ import { useProducts } from '@/lib/hooks/useProducts';
 import { useProductComponents } from '@/lib/hooks/useProductComponents';
 import { stockTxn, type StockOp } from '@/lib/stockActions';
 import { buildTransferOps } from '@/lib/stockAdjust';
+import OpsScanner from './OpsScanner';
 import { productImageDataUrl } from '@/lib/productImage';
 import type { Product } from '@/lib/types';
 import {
@@ -32,6 +33,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const [mvTo, setMvTo] = useState(0);
   const [mvQty, setMvQty] = useState('1');
   const [mvBusy, setMvBusy] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
 
   useEffect(() => { if (!locationId && locations.length) setLocationId(locations[0].location_id); }, [locations, locationId]);
   const locName = locations.find(l => l.location_id === locationId)?.location_name ?? '';
@@ -195,8 +197,9 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
         <div>
           <div className="ops-search">
             <input className="ops-input" placeholder="Search a product, brand or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
-            <input ref={scanRef} className="ops-input" style={{ maxWidth: 220 }} placeholder="⌕ Scan barcode + Enter"
+            <input ref={scanRef} className="ops-input" style={{ maxWidth: 200 }} placeholder="⌕ Scan barcode + Enter"
               onKeyDown={e => { if (e.key === 'Enter') { resolveScan(e.currentTarget.value); e.currentTarget.value = ''; } }} />
+            <button className="ops-btn" onClick={() => setScanOpen(true)} title="Scan with camera">📷 Scan</button>
           </div>
           <div className="ops-chips">
             {categories.map(c => <span key={c} className={`ops-chip${category === c ? ' on' : ''}`} onClick={() => setCategory(c)}>{c}</span>)}
@@ -295,6 +298,8 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
           </div>
         </div>
       )}
+
+      {scanOpen && <OpsScanner onScan={code => resolveScan(code)} onClose={() => setScanOpen(false)} />}
 
       {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}
     </>
