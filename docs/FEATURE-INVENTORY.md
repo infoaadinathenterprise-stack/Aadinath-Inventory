@@ -28,7 +28,7 @@ All **5 hubs are built, wired to real local data, and tested in the browser**, i
 
 ### REQUIRED — missing, confirmed in ACTIVE production use (see REAL-DATA-VALIDATION.md)
 The real database proves these are used (my earlier "no data, defer" was wrong — it was judged on empty seed data):
-- **Sealed-box selling via `sell_boxes`** — **477 sealed boxes** in production. The POS must scan a box barcode (`BX<id>`) and sell sealed boxes; Labels must create them. NOT built.
+- ✅ **DONE — Depletable barcoded boxes** (migration 29 + POS + Stock>Boxes tab). A box keeps its identity and its count draws down, synced to total stock both ways: scan `BX<id>` to sell N from a box, or sell loose pieces and the oldest box opens (reconcile). Boxes tab views/creates/prints/voids boxes. Production: apply migration 29 + verify against the 477 real boxes.
 - **Choice-group option picker** — **12 of 26** `product_components` rows set `choice_group`. POS must let the cashier pick an alternative per group (currently auto-deducts all). NOT built.
 - **WiFi label-relay printing** (`print_relays` / `print_jobs`) — **331 print jobs**, 2 relays. Labels must send to the relay and poll status. NOT built (needs relay to fully test).
 - **Purchase bill images + delivery charge + transporter** — real columns on `purchases`. NOT built.
