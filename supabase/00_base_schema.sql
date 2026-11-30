@@ -34,6 +34,9 @@ create table if not exists public.products (
   current_stock       integer,
   parent_product_id   integer references public.products(product_id),
   split_type          text,
+  conversion_factor   numeric(12,4),
+  meters_per_roll     numeric(12,2),
+  supplier_item_name  text,
   image_url           text,
   created_at          timestamptz not null default now()
 );
