@@ -46,20 +46,45 @@ storefront SSG — which is how the live deploy already builds.)
 - **Perf — no list virtualization.** POS/Catalogue render all ~361 cards at once.
   Fine now; revisit if the catalogue grows much larger.
 
-## Still NOT validated (needs broader access than the public API)
-- **Full admin schema vs the reconstruction.** Confirmed one reconstruction
-  difference already (`products.product_id` is GENERATED ALWAYS IDENTITY locally;
-  real column-level grants not replicated). The RLS-protected tables
-  (`stock_by_location`, `sales`, `product_components.choice_group`,
-  `product_boxes`) could not be read with the anon key. **Needs** the Supabase
-  dashboard (Claude-in-Chrome was not connected this run) or the service-role key
-  to pull real schema + real stock/components/boxes.
-- **Real choice-groups / sealed boxes.** Whether production actually uses
-  `product_components.choice_group` or `product_boxes` (which drive two deferred
-  features) is still unknown — those tables are RLS-protected.
-- **Real cost/profit.** `buying_price` is anon-denied, so the loaded snapshot uses
-  a synthetic cost (0.7×price) and synthetic stock; profit figures in this
-  snapshot are illustrative, not real.
+## PRODUCTION USAGE — read via the Supabase dashboard (read-only SQL)
+
+**The features I earlier deferred as "no data / low ROI" are ACTIVELY USED in
+production.** My deferral was wrong because it was judged on empty seed data.
+Real counts:
+
+| Feature | Evidence | In rebuild? |
+|---------|----------|-------------|
+| **Sealed-box selling** (`product_boxes` / `sell_boxes`) | **477 sealed boxes**, 2 sold | ❌ missing |
+| **Choice-group component picker** (`product_components.choice_group`) | **12 of 26** components have a choice_group | ❌ missing (auto-deducts all) |
+| **WiFi label-relay printing** (`print_relays` / `print_jobs`) | **331 print jobs**, 2 relays | ❌ missing |
+| **Purchase bill images + delivery + transporter** (`purchases`) | real columns `bill_image_url`, `delivery_charge`, `delivery_receipt_path`, `transporter_id` | ❌ missing |
+| **Purchase per-item VAT + discount** (`purchase_items`) | real columns `tax_inclusive`, `discount_pct` | ❌ missing |
+| **Sell-by-length / meter** (`split_type`, `conversion_factor`, `meters_per_roll`) | **9 products** split, 8 metered, 9 with conversion (pipes/cables) | ❌ missing |
+
+Other real volumes: 183 sales, 477 stock rows — the admin tables are live.
+
+## Schema diff (real vs my reconstructed `00_base_schema.sql`)
+Core tables match well (`stock_by_location`, `sale_items`, `stock_requests`,
+`product_components`, `product_boxes` all align). **`products` is missing 3
+real columns in my reconstruction:** `supplier_item_name`, `conversion_factor`,
+`meters_per_roll` (the last two drive sell-by-length). Also real `products` uses
+column-level grants and a different identity setup. So the local DB is NOT a
+faithful production replica — a real `pg_dump` of the schema should replace the
+reconstruction before trusting edge behavior.
+
+## Real cost/profit
+`buying_price` is anon-denied, so the loaded snapshot uses a synthetic cost
+(0.7×price) and synthetic stock; profit figures in the snapshot are illustrative.
+
+## VERDICT
+The rebuild solidly covers the **core daily workflow** (sell loose + whole-box
+via the unit toggle, cart, cross-location overflow, always-deduct components,
+stock adjust/transfer, approvals, basic goods-in purchases, catalogue with real
+images, today's sales, void/restock, audit) — verified at real scale. But it is
+**NOT a 1:1 replacement**: at least **6 actively-used features are missing**
+(above), and the local schema is missing 3 real `products` columns. These must be
+built (and the schema reconciled from a real dump) before it can replace the
+live site.
 
 ## Note on the loaded data
 The local DB now holds the **real 534-product catalogue with real images, names,

@@ -26,12 +26,22 @@ All **5 hubs are built, wired to real local data, and tested in the browser**, i
 - ✅ Purchases **detail drawer**, **delete with atomic stock reversal** (fails safe if goods already sold), **overpay flag** (inline + row/drawer badges vs median unit cost)
 - ✅ Dashboard **per-location breakdown** on every low-stock row (zeros in red)
 
-### Deferred (documented — no data / hardware / footgun, not built to avoid speculative code)
-- **Sealed-box selling via `sell_boxes`**: `product_boxes` is empty and the whole chain (create sealed boxes in Labels → box barcode → scan → sell) would have nothing to exercise. Normal box selling already works via the piece/box unit toggle.
-- **Choice-group option picker**: no `product_components` row sets `choice_group` (all components always-deduct), so a picker would have no data to drive it.
-- **Purchase edit (item-level) + bill images + delivery/transporter**: item-level edit needs risky stock reconciliation; delete+re-record is the safe path (metadata-only edit not worth the surface). Bill-image upload mirrors the Stock Images uploader if wanted.
-- **WiFi label-relay printing** (`print_relay_status`) and **live camera decode**: require real relay/camera hardware to verify; UI is wired but can't be exercised in the pane.
-- **Price memory**: silently overwriting the catalogue price on every sale is a footgun; skipped unless made an explicit opt-in.
+### REQUIRED — missing, confirmed in ACTIVE production use (see REAL-DATA-VALIDATION.md)
+The real database proves these are used (my earlier "no data, defer" was wrong — it was judged on empty seed data):
+- **Sealed-box selling via `sell_boxes`** — **477 sealed boxes** in production. The POS must scan a box barcode (`BX<id>`) and sell sealed boxes; Labels must create them. NOT built.
+- **Choice-group option picker** — **12 of 26** `product_components` rows set `choice_group`. POS must let the cashier pick an alternative per group (currently auto-deducts all). NOT built.
+- **WiFi label-relay printing** (`print_relays` / `print_jobs`) — **331 print jobs**, 2 relays. Labels must send to the relay and poll status. NOT built (needs relay to fully test).
+- **Purchase bill images + delivery charge + transporter** — real columns on `purchases`. NOT built.
+- **Purchase per-item VAT + discount** (`tax_inclusive`, `discount_pct`) — real columns on `purchase_items`. NOT built.
+- **Sell-by-length / meter** (`split_type`, `conversion_factor`, `meters_per_roll`) — **9 products** (pipes/cables). The rebuild has no length-selling mode, and the local schema is missing `conversion_factor` + `meters_per_roll`. NOT built.
+
+### Still-optional / lower priority
+- **Purchase item-level edit**: delete + re-record is the safe path already built.
+- **Live camera decode**: wired; needs a device to verify (manual fallback works).
+- **Price memory**: skipped as a footgun unless made an explicit opt-in.
+
+### Schema reconciliation needed
+Local `00_base_schema.sql` was reconstructed, not dumped. `products` is missing real columns `supplier_item_name`, `conversion_factor`, `meters_per_roll`. Replace the reconstruction with a real `pg_dump --schema-only` before trusting edge behavior.
 
 ---
 
