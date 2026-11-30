@@ -9,6 +9,20 @@ Legend: `[x]` done · `[ ]` to build · **RPC**/table notes in parentheses.
 
 ---
 
+## BUILD STATUS (updated)
+All **5 hubs are built, wired to real local data, and tested in the browser**, in the fresh ops design:
+- ✅ **Dashboard** — KPIs, low-stock, live approvals
+- ✅ **Sell** — POS (location tabs, grid, scan, cart, piece/box selling, component auto-deduct, cross-location sourcing, atomic checkout), Today's Sales (totals, line items, void+restock, withdrawals), Approvals
+- ✅ **Stock** — Catalogue (+adjust add/remove/transfer, add/edit/delete product), Images (upload+bulk generate), Labels (barcode A4 sheet), History (ledger), Audit (count+correct)
+- ✅ **Buy** — Purchases (goods-in → stock), Reorder (suggestions, order PDF/CSV, draft), Suppliers & Transporters
+- ✅ **People & Settings** — Staff (CRUD/PIN/role), Printer (relay status), Company
+- ✅ **Responsive** — mobile nav drawer + stacked layouts verified at 375px
+- ✅ **Local-day fix** — business day matches the Kenya clock
+
+**Remaining polish (not blocking):** POS extras — camera/webcam barcode scan, sealed-box (whole-box) selling via `sell_boxes`, in-POS move/transfer, price-memory, VAT line; WiFi label-relay printing; purchase edit/delete + bill images + delivery charge/transporter + overpay flag; per-location low-stock detail; choice-group option picker UI at POS.
+
+---
+
 ## 0. Foundations (cross-cutting)
 - [x] Isolated local database (schema + seed) — never production
 - [x] Local login (username + PIN) → signed token; admin & staff roles
