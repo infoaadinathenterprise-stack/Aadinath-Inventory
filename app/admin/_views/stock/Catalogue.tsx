@@ -70,7 +70,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
               <div className="ops-pcard" key={p.product_id}>
                 <div className="top">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <div className="thumb"><img src={p.image_url ?? productImageDataUrl(p)} alt="" /></div>
+                  <div className="thumb"><img src={p.image_url ?? productImageDataUrl(p)} alt="" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = productImageDataUrl(p); }} /></div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="pn">{p.product_name}</div>
                     <div className="pb">{[p.brand, p.model, p.stock_keeping_unit].filter(Boolean).join(' · ') || p.type}</div>

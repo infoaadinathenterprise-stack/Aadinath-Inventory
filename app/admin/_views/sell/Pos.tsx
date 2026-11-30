@@ -213,7 +213,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
                 return (
                   <button key={p.product_id} className="ops-prod" onClick={() => addToCart(p)}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <div className="thumb"><img src={p.image_url ?? productImageDataUrl(p)} alt="" /></div>
+                    <div className="thumb"><img src={p.image_url ?? productImageDataUrl(p)} alt="" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = productImageDataUrl(p); }} /></div>
                     <div className="pn">{p.product_name}</div>
                     <div className="pb">{[p.brand, p.model].filter(Boolean).join(' · ') || p.type}</div>
                     <div className="pp mono">{p.selling_price != null ? fmtKsh(p.selling_price) : 'No price'}</div>

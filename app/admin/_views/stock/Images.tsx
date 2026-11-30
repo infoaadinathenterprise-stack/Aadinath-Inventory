@@ -97,7 +97,7 @@ export default function Images() {
           <div className="ops-prod" key={p.product_id} style={{ cursor: 'default' }}>
             <div className="thumb" style={{ height: 110, position: 'relative' }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={p.image_url ?? productImageDataUrl(p)} alt="" />
+              <img src={p.image_url ?? productImageDataUrl(p)} alt="" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = productImageDataUrl(p); }} />
               {isInlinePhoto(p.image_url) && <span className="ops-tag amber" style={{ position: 'absolute', top: 6, left: 6 }}>inline</span>}
             </div>
             <div className="pn" style={{ marginTop: 8 }}>{p.product_name}</div>

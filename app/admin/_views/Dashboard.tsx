@@ -131,7 +131,7 @@ export default function Dashboard({ role }: { role: UserRole }) {
             lowStock.slice(0, 6).map(({ p, left }) => (
               <div className="ops-row" key={p.product_id}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <span className="pic"><img src={p.image_url ?? productImageDataUrl(p)} alt="" /></span>
+                <span className="pic"><img src={p.image_url ?? productImageDataUrl(p)} alt="" onError={e => { e.currentTarget.onerror = null; e.currentTarget.src = productImageDataUrl(p); }} /></span>
                 <div style={{ flex: 1, minWidth: 0 }}><div className="nm">{p.product_name}</div>
                   <div className="mt">reorder at {p.reorder_level}{p.brand ? ` · ${p.brand}` : ''}</div>
                   <div className="mt" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 3 }}>
