@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import HubShell from '../_shell/HubShell';
 import Purchases from '../_views/buy/Purchases';
+import Reorder from '../_views/buy/Reorder';
 import Parties from '../_views/buy/Parties';
 
 type Tab = 'purchases' | 'reorder' | 'parties';
@@ -26,7 +27,7 @@ export default function BuyPage() {
         {tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
       {tab === 'purchases' && <Purchases />}
-      {tab === 'reorder' && <div className="ops-card"><div className="ops-empty">Reorder / Place an order (suggestions, order PDF, drafts) — building next.</div></div>}
+      {tab === 'reorder' && <Reorder />}
       {tab === 'parties' && <Parties />}
     </HubShell>
   );
