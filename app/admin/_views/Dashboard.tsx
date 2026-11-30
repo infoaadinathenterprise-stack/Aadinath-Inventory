@@ -66,6 +66,12 @@ export default function Dashboard({ role }: { role: UserRole }) {
       s + (stockByLoc[loc.location_id]?.[pid] ?? 0) + (boxByLoc[loc.location_id]?.[pid] ?? 0) * (ppb || 0), 0),
     [locations, stockByLoc, boxByLoc]);
 
+  const perLoc = useCallback((pid: number, ppb: number) =>
+    locations.map(loc => ({
+      id: loc.location_id,
+      qty: (stockByLoc[loc.location_id]?.[pid] ?? 0) + (boxByLoc[loc.location_id]?.[pid] ?? 0) * (ppb || 0),
+    })), [locations, stockByLoc, boxByLoc]);
+
   const lowStock = useMemo(() => products
     .filter(p => (p.reorder_level ?? 0) > 0 && totalStock(p.product_id, p.pieces_per_box ?? 0) <= (p.reorder_level ?? 0))
     .map(p => ({ p, left: totalStock(p.product_id, p.pieces_per_box ?? 0) }))
@@ -126,7 +132,14 @@ export default function Dashboard({ role }: { role: UserRole }) {
               <div className="ops-row" key={p.product_id}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <span className="pic"><img src={p.image_url ?? productImageDataUrl(p)} alt="" /></span>
-                <div><div className="nm">{p.product_name}</div><div className="mt">reorder at {p.reorder_level}{p.brand ? ` · ${p.brand}` : ''}</div></div>
+                <div style={{ flex: 1, minWidth: 0 }}><div className="nm">{p.product_name}</div>
+                  <div className="mt">reorder at {p.reorder_level}{p.brand ? ` · ${p.brand}` : ''}</div>
+                  <div className="mt" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 3 }}>
+                    {perLoc(p.product_id, p.pieces_per_box ?? 0).map(x => (
+                      <span key={x.id} style={{ color: x.qty === 0 ? 'var(--red)' : 'var(--ink-3)' }}>{locName(x.id)} <b style={{ color: x.qty === 0 ? 'var(--red)' : 'var(--ink)' }}>{x.qty}</b></span>
+                    ))}
+                  </div>
+                </div>
                 <div className="right"><span className={`ops-tag ${left === 0 ? 'red' : 'amber'}`}>{left} left</span></div>
               </div>
             ))}
