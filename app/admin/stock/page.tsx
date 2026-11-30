@@ -6,6 +6,8 @@ import { ROLE_KEY, type UserRole } from '@/lib/types';
 import Catalogue from '../_views/stock/Catalogue';
 import History from '../_views/stock/History';
 import Audit from '../_views/stock/Audit';
+import Images from '../_views/stock/Images';
+import Labels from '../_views/stock/Labels';
 
 type Tab = 'catalogue' | 'images' | 'labels' | 'history' | 'audit';
 
@@ -28,7 +30,6 @@ export default function StockPage() {
   ];
   const visible = tabs.filter(t => !t.admin || role === 'admin');
   const active = visible.find(t => t.id === tab)?.id ?? 'catalogue';
-  const soon = (name: string) => <div className="ops-card"><div className="ops-empty">{name} — building next.</div></div>;
 
   return (
     <HubShell active="stock" title="Stock" crumb={visible.find(t => t.id === active)?.label}>
@@ -36,8 +37,8 @@ export default function StockPage() {
         {visible.map(t => <button key={t.id} className={active === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
       {active === 'catalogue' && <Catalogue role={role} />}
-      {active === 'images' && soon('Images (per-product + bulk generate)')}
-      {active === 'labels' && soon('Labels (barcode printing, box labels)')}
+      {active === 'images' && <Images />}
+      {active === 'labels' && <Labels />}
       {active === 'history' && <History />}
       {active === 'audit' && <Audit />}
     </HubShell>
