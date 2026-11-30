@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { STORE_TABS } from '@/lib/types';
+import { localDay } from '@/lib/day';
 
 interface Mov { id: number; product_id: number; from_location_id: number | null; to_location_id: number | null; quantity: number; movement_type: string; reason: string | null; at: string }
 
@@ -29,7 +30,7 @@ function parseReason(raw: string | null): { user: string | null; text: string; s
 }
 
 export default function History() {
-  const today = new Date().toISOString().split('T')[0];
+  const today = localDay();
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [type, setType] = useState('ALL');

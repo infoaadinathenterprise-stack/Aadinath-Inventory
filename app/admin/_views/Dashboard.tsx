@@ -8,7 +8,8 @@ import { approveRequest, rejectRequest } from '@/lib/stockActions';
 import { STORE_TABS, type UserRole } from '@/lib/types';
 import { productImageDataUrl } from '@/lib/productImage';
 
-const todayISO = () => new Date().toISOString().split('T')[0];
+import { localDay } from '@/lib/day';
+const todayISO = () => localDay();
 const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 
 interface PendingReq { request_id: number; product_id: number; quantity: number; to_location_id: number | null; notes: string | null }

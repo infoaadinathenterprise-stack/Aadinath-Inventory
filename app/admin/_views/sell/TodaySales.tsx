@@ -3,11 +3,12 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import type { Sale, SaleItem, Withdrawal } from '@/lib/types';
+import { localDay } from '@/lib/day';
 
 const DASH = '—';
 const fmtKsh = (n: number | null | undefined) => n == null ? DASH : 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 const signed = (n: number) => (n < 0 ? '− ' : '') + 'Ksh ' + Math.abs(Math.round(n)).toLocaleString('en-KE');
-const todayISO = () => new Date().toISOString().split('T')[0];
+const todayISO = () => localDay();
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' });
 function dayLabel(iso: string) {
   const d = new Date(iso + 'T00:00:00'); const t = new Date(); t.setHours(0, 0, 0, 0);

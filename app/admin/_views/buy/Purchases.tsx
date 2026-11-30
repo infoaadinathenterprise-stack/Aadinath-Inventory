@@ -6,8 +6,9 @@ import { useProducts } from '@/lib/hooks/useProducts';
 import { stockTxn, type StockOp } from '@/lib/stockActions';
 import { DEFAULT_COMPANY_ID } from '@/lib/types';
 
+import { localDay } from '@/lib/day';
 const fmtKsh = (n: number | null | undefined) => n == null ? '—' : 'Ksh ' + Math.round(n).toLocaleString('en-KE');
-const todayISO = () => new Date().toISOString().split('T')[0];
+const todayISO = () => localDay();
 
 interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null }
 interface Line { key: number; productId: number | ''; qty: string; price: string }

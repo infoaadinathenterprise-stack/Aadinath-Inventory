@@ -6,6 +6,7 @@
 import type { Product, LocationInfo, StockByLoc, ComponentMap } from '@/lib/types';
 import type { StockOp, SalePayload } from '@/lib/stockActions';
 import { DEFAULT_COMPANY_ID } from '@/lib/types';
+import { localDay } from '@/lib/day';
 
 export type PosUnit = 'piece' | 'box';
 
@@ -135,7 +136,7 @@ export function buildSellOps(line: CartLine, ctx: Ctx, work: Map<string, { pcs: 
 
 export function buildSalePayload(lines: CartLine[], locationId: number): SalePayload {
   return {
-    sale_date: new Date().toISOString().split('T')[0],
+    sale_date: localDay(),
     location_id: locationId,
     total_amount: lines.reduce((s, i) => s + (i.sellPrice ?? 0) * i.qty, 0),
     item_count: lines.reduce((s, i) => s + i.qty, 0),
