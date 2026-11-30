@@ -11,11 +11,14 @@ import { localDay } from '@/lib/day';
 export type PosUnit = 'piece' | 'box';
 
 export interface CartLine {
+  lineId: number;      // unique per cart row (lets the same product appear twice)
   product: Product;
   qty: number;
   unit: PosUnit;
   sellPrice: number | null;
-  unticked: number[]; // component_product_ids NOT to deduct
+  unticked: number[];  // component_product_ids NOT to deduct
+  boxId?: number;      // set when this row sells pieces FROM a scanned box
+  boxPcs?: number;     // that box's remaining pieces (qty cap)
 }
 
 // (dq, db) deltas when removing `qty` of `unit` from a spot holding (pcs, bx).
@@ -144,7 +147,7 @@ export function buildSalePayload(lines: CartLine[], locationId: number): SalePay
       product_id: i.product.product_id,
       product_name: i.product.product_name,
       quantity: i.qty,
-      unit: unitLabel(i.product, i.unit),
+      unit: i.boxId ? `From box #${i.boxId}` : unitLabel(i.product, i.unit),
       unit_price: i.sellPrice ?? null,
       cost_price: i.product.buying_price ?? null,
       line_total: i.sellPrice != null ? i.sellPrice * i.qty : null,

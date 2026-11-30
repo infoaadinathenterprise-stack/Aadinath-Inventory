@@ -52,6 +52,22 @@ export async function stockTxn(ops: StockOp[], sale?: SalePayload | null): Promi
   return (data ?? {}) as { sale_id?: number };
 }
 
+// Depletable barcoded boxes (see supabase/29_box_depletion.sql).
+// deplete a specific box by `qty` pieces (stock_txn already removed the pieces
+// from `quantity`); returns the box's remaining pcs.
+export async function depleteBox(boxId: number, qty: number): Promise<number> {
+  const { data, error } = await supabase.rpc('deplete_box', { p_box_id: boxId, p_qty: qty });
+  if (error) throw new Error(error.message);
+  return (data as number) ?? 0;
+}
+
+// After a plain piece sale of a boxed product, draw the boxes down to match the
+// piece stock (oldest box first) so SUM(box.pcs) never exceeds quantity.
+export async function reconcileBoxes(productId: number, locationId: number): Promise<void> {
+  const { error } = await supabase.rpc('reconcile_boxes', { p_product_id: productId, p_location_id: locationId });
+  if (error) throw new Error(error.message);
+}
+
 export async function approveRequest(requestId: number): Promise<void> {
   const { error } = await supabase.rpc('approve_stock_request', { p_request_id: requestId });
   if (error) throw new Error(error.message);

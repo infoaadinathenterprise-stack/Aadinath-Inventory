@@ -3,8 +3,9 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { useProductComponents } from '@/lib/hooks/useProductComponents';
-import { stockTxn, type StockOp } from '@/lib/stockActions';
+import { stockTxn, depleteBox, reconcileBoxes, type StockOp } from '@/lib/stockActions';
 import { buildTransferOps } from '@/lib/stockAdjust';
+import { supabase } from '@/lib/supabase';
 import OpsScanner from './OpsScanner';
 import { productImageDataUrl } from '@/lib/productImage';
 import type { Product } from '@/lib/types';
@@ -26,6 +27,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
   const toastT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lineSeq = useRef(1);
   // Move stock between stores, right from the POS
   const [moveOpen, setMoveOpen] = useState(false);
   const [mvPid, setMvPid] = useState<number | ''>('');
@@ -80,37 +82,60 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     if (stale) { showToast('Loading latest stock — try again in a moment', false); return; }
     const max = maxForProduct(p, 'piece', locations, stockByLoc, boxByLoc);
     setCart(prev => {
-      const ex = prev.find(c => c.product.product_id === p.product_id);
+      const ex = prev.find(c => c.product.product_id === p.product_id && !c.boxId);
       if (ex) {
         const exMax = maxForProduct(p, ex.unit, locations, stockByLoc, boxByLoc);
         if (ex.qty >= exMax) { showToast(`Only ${exMax} available for ${p.product_name}`, false); return prev; }
-        return prev.map(c => c.product.product_id === p.product_id ? { ...c, qty: c.qty + 1 } : c);
+        return prev.map(c => c.lineId === ex.lineId ? { ...c, qty: c.qty + 1 } : c);
       }
       if (max < 1) { showToast(`No stock for ${p.product_name}`, false); return prev; }
-      return [...prev, { product: p, qty: 1, unit: 'piece' as PosUnit, sellPrice: defaultSellPrice(p, 'piece'), unticked: [] }];
+      return [...prev, { lineId: lineSeq.current++, product: p, qty: 1, unit: 'piece' as PosUnit, sellPrice: defaultSellPrice(p, 'piece'), unticked: [] }];
     });
   }
 
-  function setQty(pid: number, qty: number) {
+  function setQty(lineId: number, qty: number) {
     setCart(prev => prev.flatMap(c => {
-      if (c.product.product_id !== pid) return [c];
+      if (c.lineId !== lineId) return [c];
       if (qty <= 0) return [];
-      const max = maxForProduct(c.product, c.unit, locations, stockByLoc, boxByLoc);
+      const max = c.boxId ? (c.boxPcs ?? qty) : maxForProduct(c.product, c.unit, locations, stockByLoc, boxByLoc);
       return [{ ...c, qty: Math.min(qty, max) }];
     }));
   }
-  function toggleUnit(pid: number, unit: PosUnit) {
-    setCart(prev => prev.map(c => c.product.product_id === pid ? { ...c, unit, qty: 1, sellPrice: defaultSellPrice(c.product, unit) } : c));
+  function toggleUnit(lineId: number, unit: PosUnit) {
+    setCart(prev => prev.map(c => c.lineId === lineId ? { ...c, unit, qty: 1, sellPrice: defaultSellPrice(c.product, unit) } : c));
   }
-  function setPrice(pid: number, v: string) {
+  function setPrice(lineId: number, v: string) {
     const n = v === '' ? null : parseFloat(v);
-    setCart(prev => prev.map(c => c.product.product_id === pid ? { ...c, sellPrice: n == null || isNaN(n) ? null : n } : c));
+    setCart(prev => prev.map(c => c.lineId === lineId ? { ...c, sellPrice: n == null || isNaN(n) ? null : n } : c));
   }
-  function removeLine(pid: number) { setCart(prev => prev.filter(c => c.product.product_id !== pid)); }
+  function removeLine(lineId: number) { setCart(prev => prev.filter(c => c.lineId !== lineId)); }
+
+  // Scan a box sticker "BX<box_id>": sell pieces FROM that specific box. The box
+  // keeps its identity and its remaining count draws down (editable qty, capped
+  // at what's left in the box).
+  async function addScannedBox(boxId: number) {
+    if (cart.some(c => c.boxId === boxId)) { showToast(`Box #${boxId} already in the sale`, false); return; }
+    const { data, error } = await supabase.from('product_boxes').select('box_id, product_id, pcs, status, location_id').eq('box_id', boxId).maybeSingle();
+    if (error || !data) { showToast(`No box #${boxId}`, false); return; }
+    if (data.status !== 'sealed' && data.status !== 'open') { showToast(`Box #${boxId} is ${data.status}`, false); return; }
+    if (data.pcs <= 0) { showToast(`Box #${boxId} is empty`, false); return; }
+    if (data.location_id != null && data.location_id !== locationId) {
+      const where = locations.find(l => l.location_id === data.location_id)?.location_name ?? `location ${data.location_id}`;
+      showToast(`Box #${boxId} is at ${where} — switch to that store`, false); return;
+    }
+    const p = products.find(x => x.product_id === data.product_id);
+    if (!p) { showToast(`Box #${boxId}: product missing`, false); return; }
+    setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: data.pcs, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: [], boxId, boxPcs: data.pcs }]);
+    showToast(`Box #${boxId} — ${p.product_name} · ${data.pcs} left`, true);
+  }
 
   function resolveScan(code: string) {
-    const c = code.trim().toLowerCase();
-    if (!c) return;
+    const raw = code.trim();
+    if (!raw) return;
+    const bx = raw.match(/^BX(\d+)$/i);                 // depletable box sticker
+    if (bx) { void addScannedBox(parseInt(bx[1], 10)); return; }
+    const legacy = raw.match(/^BX:([^:]+):(\d+)$/i);     // legacy "BX:<SKU>:<pcs>"
+    const c = (legacy ? legacy[1] : raw).toLowerCase();
     const bySku = products.filter(p => (p.stock_keeping_unit ?? '').trim().toLowerCase() === c);
     const byName = products.filter(p => p.product_name.trim().toLowerCase() === c);
     const matches = bySku.length ? bySku : byName;
@@ -118,6 +143,11 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     if (matches.length > 1) { showToast(`"${code}" matches several — use search`, false); return; }
     const p = matches[0];
     if (!((sm[p.product_id] || 0) > 0 || (bm[p.product_id] || 0) > 0)) { showToast(`Not in ${locName}: ${p.product_name}`, false); return; }
+    if (legacy) {
+      const pcs = parseInt(legacy[2], 10);
+      setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: pcs, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: [] }]);
+      showToast(`${p.product_name} · ${pcs} pcs`, true); return;
+    }
     addToCart(p);
   }
 
@@ -141,6 +171,15 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
       const work = new Map<string, { pcs: number; bx: number }>();
       for (const line of cart) ops.push(...buildSellOps(line, ctx, work));
       await stockTxn(ops, buildSalePayload(cart, locationId));
+      // Keep depletable boxes in sync with the piece stock: draw any scanned box
+      // down by what was sold from it, then reconcile every product's boxes to
+      // its quantity so a plain piece sale also opens a box (oldest first).
+      for (const line of cart) {
+        if (line.boxId) { try { await depleteBox(line.boxId, line.qty); } catch { /* reconcile below covers it */ } }
+      }
+      for (const pid of Array.from(new Set(cart.map(c => c.product.product_id)))) {
+        try { await reconcileBoxes(pid, locationId); } catch { /* non-fatal */ }
+      }
       setCart([]);
       showToast(`Sold ${cart.length} item${cart.length === 1 ? '' : 's'} · ${fmtKsh(total)} ✓`, true);
       refresh();
@@ -232,28 +271,33 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
               const line = (c.sellPrice ?? 0) * c.qty;
               const comps = componentMap[c.product.product_id] ?? [];
               return (
-                <div className="ops-citem" key={c.product.product_id}>
+                <div className="ops-citem" key={c.lineId}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="cn">{c.product.product_name}</div>
-                    {comps.length > 0 && <div className="cmeta">auto-deducts {comps.length} component{comps.length === 1 ? '' : 's'}</div>}
+                    {c.boxId ? (
+                      <div className="cmeta"><span className="ops-tag teal">Box #{c.boxId}</span> selling {c.qty} of {c.boxPcs} in box</div>
+                    ) : comps.length > 0 && <div className="cmeta">auto-deducts {comps.length} component{comps.length === 1 ? '' : 's'}</div>}
                     <div className="cq">
-                      <button className="qb" onClick={() => setQty(c.product.product_id, c.qty - 1)}>−</button>
-                      <span className="qn mono">{c.qty}</span>
-                      <button className="qb" onClick={() => setQty(c.product.product_id, c.qty + 1)}>+</button>
-                      {hasBulkUnit(c.product) && (
+                      <button className="qb" onClick={() => setQty(c.lineId, c.qty - 1)}>−</button>
+                      {c.boxId ? (
+                        <input className="qn mono" type="number" min="1" max={c.boxPcs} value={c.qty} style={{ width: 46, textAlign: 'center', border: '1px solid var(--line)', borderRadius: 6, padding: '2px 4px', fontFamily: 'inherit' }}
+                          onChange={e => setQty(c.lineId, parseInt(e.target.value) || 1)} onWheel={e => e.currentTarget.blur()} />
+                      ) : <span className="qn mono">{c.qty}</span>}
+                      <button className="qb" onClick={() => setQty(c.lineId, c.qty + 1)}>+</button>
+                      {!c.boxId && hasBulkUnit(c.product) && (
                         <>
-                          <button className={`utog${c.unit === 'piece' ? ' on' : ''}`} onClick={() => toggleUnit(c.product.product_id, 'piece')}>{unitLabel(c.product, 'piece')}</button>
-                          <button className={`utog${c.unit === 'box' ? ' on' : ''}`} onClick={() => toggleUnit(c.product.product_id, 'box')}>{unitLabel(c.product, 'box')}</button>
+                          <button className={`utog${c.unit === 'piece' ? ' on' : ''}`} onClick={() => toggleUnit(c.lineId, 'piece')}>{unitLabel(c.product, 'piece')}</button>
+                          <button className={`utog${c.unit === 'box' ? ' on' : ''}`} onClick={() => toggleUnit(c.lineId, 'box')}>{unitLabel(c.product, 'box')}</button>
                         </>
                       )}
                     </div>
                   </div>
                   <div className="cprice">
                     <input type="number" min="0" value={c.sellPrice ?? ''} placeholder="price"
-                      onChange={e => setPrice(c.product.product_id, e.target.value)} onWheel={e => e.currentTarget.blur()} />
+                      onChange={e => setPrice(c.lineId, e.target.value)} onWheel={e => e.currentTarget.blur()} />
                     <div className="cmeta mono" style={{ marginTop: 3 }}>{fmtKsh(line)}</div>
                   </div>
-                  <button className="cx" onClick={() => removeLine(c.product.product_id)} aria-label="Remove">×</button>
+                  <button className="cx" onClick={() => removeLine(c.lineId)} aria-label="Remove">×</button>
                 </div>
               );
             })}
