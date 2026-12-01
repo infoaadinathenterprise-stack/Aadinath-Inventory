@@ -29,6 +29,15 @@ function parseReason(raw: string | null): { user: string | null; text: string; s
   return { user, text: body, snap };
 }
 
+function DetailRow({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+      <span style={{ color: 'var(--ink-3)' }}>{label}</span>
+      <span className="mono" style={{ fontWeight: 600, color: color ?? 'var(--ink)', textAlign: 'right' }}>{value}</span>
+    </div>
+  );
+}
+
 export default function History() {
   const today = localDay();
   const [from, setFrom] = useState(today);
@@ -39,6 +48,7 @@ export default function History() {
   const [names, setNames] = useState<Record<number, string>>({});
   const [locs, setLocs] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<number | null>(null); // movement whose detail is open
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -102,15 +112,36 @@ export default function History() {
             const isIn = m.movement_type === 'ADJUSTMENT_IN' || m.movement_type === 'PURCHASE_IN';
             const isTransfer = m.movement_type === 'TRANSFER';
             const dir = isTransfer ? `${locName(m.from_location_id) ?? '?'} → ${locName(m.to_location_id) ?? '?'}` : isIn ? `→ ${locName(m.to_location_id) ?? '—'}` : `← ${locName(m.from_location_id) ?? '—'}`;
+            const open = expanded === m.id;
+            const bill = m.reason?.match(/Purchase #(\d+)/)?.[1] ?? null;
+            const received = m.reason?.match(/received\s+(\d{4}-\d{2}-\d{2})/)?.[1] ?? null;
             return (
-              <div className="ops-row" key={m.id}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="nm">{names[m.product_id] ?? `#${m.product_id}`} <span className={`ops-tag ${meta.tag}`} style={{ marginLeft: 4 }}>{meta.label}</span></div>
-                  <div className="mt">{dir}{text ? ` · ${text}` : ''}{snap ? ` · ${snap.b}→${snap.a}` : ''} · {when(m.at)}{user ? ` · ${user}` : ''}</div>
+              <div key={m.id}>
+                <div className="ops-row" onClick={() => setExpanded(open ? null : m.id)} style={{ cursor: 'pointer' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="nm">{names[m.product_id] ?? `#${m.product_id}`} <span className={`ops-tag ${meta.tag}`} style={{ marginLeft: 4 }}>{meta.label}</span></div>
+                    <div className="mt">{dir}{text ? ` · ${text}` : ''}{snap ? ` · ${snap.b}→${snap.a}` : ''} · {when(m.at)}{user ? ` · ${user}` : ''}</div>
+                  </div>
+                  <div className="right" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+                    <span className="mono" style={{ fontWeight: 800, fontSize: 15, color: isIn ? 'var(--green)' : isTransfer ? 'var(--blue)' : 'var(--red)' }}>{isIn ? '+' : isTransfer ? '↔' : '−'}{m.quantity}</span>
+                    <span style={{ fontSize: 10, color: 'var(--ink-3)' }}>{open ? '▴ hide' : '▾ details'}</span>
+                  </div>
                 </div>
-                <div className="right mono" style={{ fontWeight: 800, fontSize: 15, color: isIn ? 'var(--green)' : isTransfer ? 'var(--blue)' : 'var(--red)' }}>
-                  {isIn ? '+' : isTransfer ? '↔' : '−'}{m.quantity}
-                </div>
+                {open && (
+                  <div style={{ padding: '10px 14px 14px', borderTop: '1px solid var(--line-2)', background: 'var(--surface-2)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 16px', fontSize: 12.5 }}>
+                    <DetailRow label="What happened" value={meta.label} />
+                    <DetailRow label="Quantity" value={`${isIn ? '+' : isTransfer ? '' : '−'}${m.quantity}`} color={isIn ? 'var(--green)' : isTransfer ? 'var(--blue)' : 'var(--red)'} />
+                    {snap && <DetailRow label="Stock before" value={String(snap.b)} />}
+                    {snap && <DetailRow label="Stock after" value={String(snap.a)} color={snap.a < snap.b ? 'var(--red)' : 'var(--green)'} />}
+                    {m.from_location_id != null && <DetailRow label="From" value={locName(m.from_location_id) ?? '—'} />}
+                    {m.to_location_id != null && <DetailRow label="To" value={locName(m.to_location_id) ?? '—'} />}
+                    {bill && <DetailRow label="Purchase bill" value={`#${bill}`} color="var(--teal)" />}
+                    {received && <DetailRow label="Goods received" value={received} />}
+                    <DetailRow label="When" value={when(m.at)} />
+                    {user && <DetailRow label="By" value={user} />}
+                    {text && <div style={{ gridColumn: '1 / -1' }}><DetailRow label="Note" value={text} /></div>}
+                  </div>
+                )}
               </div>
             );
           })}
