@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useMemo, useRef, useCallback } from 'react';
+import { useState, useMemo, useRef, useCallback, Fragment } from 'react';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { productImageDataUrl } from '@/lib/productImage';
 import type { Product, UserRole } from '@/lib/types';
+import { sectionRuns } from '@/lib/productOrder';
+import RunHead from '../../_ui/RunHead';
 import AdjustModal from './AdjustModal';
 import ProductForm from './ProductForm';
 import ChipFilter from '../../components/ChipFilter';
@@ -12,7 +14,7 @@ const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 type StockFilter = 'all' | 'in' | 'out';
 
 export default function Catalogue({ role }: { role: UserRole }) {
-  const { products, locations, stockByLoc, boxByLoc, loading, refresh } = useProducts();
+  const { products, order, locations, stockByLoc, boxByLoc, loading, refresh } = useProducts();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [filter, setFilter] = useState<StockFilter>('all');
@@ -64,7 +66,8 @@ export default function Catalogue({ role }: { role: UserRole }) {
 
       {visible.length === 0 ? <div className="ops-card"><div className="ops-empty">No products match.</div></div> : (
         <div className="ops-pgrid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))' }}>
-          {visible.map(p => {
+          {sectionRuns(visible, order).map(run => (
+            <Fragment key={run.key}><RunHead run={run} />{run.products.map(p => {
             const ppb = p.pieces_per_box ?? 0;
             const reorder = p.reorder_level ?? 0;
             return (
@@ -102,7 +105,8 @@ export default function Catalogue({ role }: { role: UserRole }) {
                 </div>
               </div>
             );
-          })}
+          })}</Fragment>
+          ))}
         </div>
       )}
 

@@ -1,15 +1,17 @@
 'use client';
 
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect, Fragment } from 'react';
 import { jsPDF } from 'jspdf';
 import { supabase } from '@/lib/supabase';
 import { useProducts } from '@/lib/hooks/useProducts';
 import type { Product } from '@/lib/types';
+import { sectionRuns } from '@/lib/productOrder';
+import RunHead from '../../_ui/RunHead';
 
 const DRAFT_KEY = 'aad_reorder_draft';
 
 export default function Reorder() {
-  const { products, locations, stockByLoc, boxByLoc, loading } = useProducts();
+  const { products, order, locations, stockByLoc, boxByLoc, loading } = useProducts();
   const [search, setSearch] = useState('');
   const [qty, setQty] = useState<Record<number, string>>(() => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}'); } catch { return {}; } });
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
@@ -127,7 +129,8 @@ export default function Reorder() {
         <table className="ops-table">
           <thead><tr><th>Product</th>{supplierId !== '' && <th>Supplier&rsquo;s name</th>}<th className="num">In stock</th><th className="num">Reorder at</th><th className="num">Order qty</th></tr></thead>
           <tbody>
-            {list.map(p => {
+            {sectionRuns(list, order).map(run => (
+              <Fragment key={run.key}><RunHead run={run} colSpan={supplierId !== '' ? 5 : 4} />{run.products.map(p => {
               const tot = total(p); const reorder = p.reorder_level ?? 0;
               const isLow = reorder > 0 && tot <= reorder;
               return (
@@ -139,7 +142,8 @@ export default function Reorder() {
                   <td className="num"><input type="number" min="0" value={qty[p.product_id] ?? ''} onChange={e => setQ(p.product_id, e.target.value)} onWheel={e => e.currentTarget.blur()} style={{ width: 80, border: '1px solid var(--line)', borderRadius: 7, padding: '5px 8px', textAlign: 'right', fontFamily: 'inherit' }} /></td>
                 </tr>
               );
-            })}
+            })}</Fragment>
+            ))}
           </tbody>
         </table>
       </div>
