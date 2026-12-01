@@ -77,7 +77,15 @@ export default function Reorder() {
     doc.setFontSize(10); doc.setFont('helvetica', 'bold');
     doc.text('Product', 14, y); doc.text('SKU', 120, y); doc.text('Order qty', 170, y, { align: 'right' });
     doc.setFont('helvetica', 'normal'); y += 4; doc.line(14, y, 196, y); y += 6;
+    // Group headings from the product list in use: a bold line before the first product of each group.
+    const runStart = new Map(sectionRuns(selected, order).map(r => [r.products[0].product_id, r]));
     for (const p of selected) {
+      const run = runStart.get(p.product_id);
+      if (run && (run.title || run.divider)) {
+        if (y + 7 > 280) { doc.addPage(); y = 20; }          // keep a heading with its first product
+        if (run.title) { doc.setFont('helvetica', 'bold'); doc.text(run.title, 14, y); doc.setFont('helvetica', 'normal'); y += 7; }
+        else { doc.line(14, y - 4, 196, y - 4); y += 2; }
+      }
       doc.text(String(nameFor(p)).slice(0, 54), 14, y);
       doc.text(String(p.stock_keeping_unit ?? '—'), 120, y);
       doc.text(String(qty[p.product_id]), 170, y, { align: 'right' });

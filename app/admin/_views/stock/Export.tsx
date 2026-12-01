@@ -168,7 +168,20 @@ export default function Export({ role }: { role: UserRole }) {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
     };
     header();
+    // Group headings from the product list in use: a band before the first row of each group.
+    const headH = 7;
+    const runStart = new Map(sectionRuns(chosen, order).map(r => [r.products[0].product_id, r]));
     for (const p of chosen) {
+      const run = runStart.get(p.product_id);
+      if (run && (run.title || run.divider)) {
+        // Keep a heading with its first row: never leave it alone at the bottom of a page.
+        if (y + (run.title ? headH : 2) + rowH > pageH - M) { doc.addPage(); y = M; header(); }
+        if (run.title) {
+          doc.setFillColor(236, 239, 243); doc.rect(M, y, usable, headH, 'F');
+          doc.setFont('helvetica', 'bold'); doc.text(run.title, M + 1.5, y + 4.8); doc.setFont('helvetica', 'normal');
+          y += headH;
+        } else { doc.setDrawColor(110); doc.line(M, y + 1, pageW - M, y + 1); y += 2; }
+      }
       if (y + rowH > pageH - M) { doc.addPage(); y = M; header(); }
       let x = M;
       drawCols.forEach((c, i) => {
