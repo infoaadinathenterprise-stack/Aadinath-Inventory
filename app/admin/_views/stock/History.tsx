@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { STORE_TABS } from '@/lib/types';
 import { localDay } from '@/lib/day';
+import ChipFilter from '../../components/ChipFilter';
 
 interface Mov { id: number; product_id: number; from_location_id: number | null; to_location_id: number | null; quantity: number; movement_type: string; reason: string | null; at: string }
 
@@ -98,9 +99,7 @@ export default function History() {
       <div className="ops-search">
         <input className="ops-input" placeholder="Search product or reason…" value={search} onChange={e => setSearch(e.target.value)} />
       </div>
-      <div className="ops-chips">
-        {FILTERS.map(f => <span key={f} className={`ops-chip${type === f ? ' on' : ''}`} onClick={() => setType(f)}>{f === 'ALL' ? 'All' : TYPES[f]?.label ?? f}</span>)}
-      </div>
+      <ChipFilter items={FILTERS.map(f => ({ v: f, label: f === 'ALL' ? 'All' : TYPES[f]?.label ?? f }))} value={type} onChange={setType} label="Type" />
 
       {loading ? <div className="ops-spin" /> : filtered.length === 0 ? (
         <div className="ops-card"><div className="ops-empty">No movements in this range.</div></div>

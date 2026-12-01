@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { productImageDataUrl } from '@/lib/productImage';
 import { isInlinePhoto, uploadProductPhoto } from '@/lib/productImageStore';
 import type { Product } from '@/lib/types';
+import ChipFilter from '../../components/ChipFilter';
 
 export default function Images() {
   const { products, loading, refresh } = useProducts();
@@ -90,7 +91,7 @@ export default function Images() {
           <button className="ops-btn primary" disabled={busy} onClick={generateAll}>{busy ? `Generating ${progress}%` : `Generate & save (${targets.length})`}</button>
         </div>
       </div>
-      <div className="ops-chips">{categories.map(c => <span key={c} className={`ops-chip${category === c ? ' on' : ''}`} onClick={() => setCategory(c)}>{c}</span>)}</div>
+      <ChipFilter items={categories.map(c => ({ v: c, label: c }))} value={category} onChange={setCategory} />
 
       <div className="ops-pgrid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))' }}>
         {visible.map(p => (

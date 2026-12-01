@@ -7,6 +7,7 @@ import { stockTxn, depleteBoxItem, reconcileBoxes, type StockOp } from '@/lib/st
 import { buildTransferOps } from '@/lib/stockAdjust';
 import { supabase } from '@/lib/supabase';
 import OpsScanner from './OpsScanner';
+import ChipFilter from '../../components/ChipFilter';
 import { productImageDataUrl } from '@/lib/productImage';
 import type { Product } from '@/lib/types';
 import {
@@ -301,9 +302,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
               onKeyDown={e => { if (e.key === 'Enter') { resolveScan(e.currentTarget.value); e.currentTarget.value = ''; } }} />
             <button className="ops-btn" onClick={() => setScanOpen(true)} title="Scan with camera">📷 Scan</button>
           </div>
-          <div className="ops-chips">
-            {categories.map(c => <span key={c} className={`ops-chip${category === c ? ' on' : ''}`} onClick={() => setCategory(c)}>{c}</span>)}
-          </div>
+          <ChipFilter items={categories.map(c => ({ v: c, label: c }))} value={category} onChange={setCategory} />
           {visible.length === 0 ? <div className="ops-empty">No products in stock at {locName}.</div> : (
             <div className="ops-pgrid">
               {visible.map(p => {

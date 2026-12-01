@@ -6,6 +6,7 @@ import { productImageDataUrl } from '@/lib/productImage';
 import type { Product, UserRole } from '@/lib/types';
 import AdjustModal from './AdjustModal';
 import ProductForm from './ProductForm';
+import ChipFilter from '../../components/ChipFilter';
 
 const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 type StockFilter = 'all' | 'in' | 'out';
@@ -59,7 +60,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
           {(['all', 'in', 'out'] as StockFilter[]).map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'in' ? 'In stock' : 'Out'}</button>)}
         </div>
       </div>
-      <div className="ops-chips">{categories.map(c => <span key={c} className={`ops-chip${category === c ? ' on' : ''}`} onClick={() => setCategory(c)}>{c}</span>)}</div>
+      <ChipFilter items={categories.map(c => ({ v: c, label: c }))} value={category} onChange={setCategory} />
 
       {visible.length === 0 ? <div className="ops-card"><div className="ops-empty">No products match.</div></div> : (
         <div className="ops-pgrid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))' }}>
