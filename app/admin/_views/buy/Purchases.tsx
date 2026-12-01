@@ -247,7 +247,7 @@ export default function Purchases() {
 
       const { data: pur, error: pe } = await supabase.from('purchases').insert({
         supplier_id: supplierId === '' ? null : supplierId, purchase_date: date,
-        total_amount: total, status: 'COMPLETED',
+        total_amount: total, status: 'CONFIRMED', company_id: DEFAULT_COMPANY_ID,
         transporter_id: effTransporter,
         transporter_bill_id: billId,
         delivery_charge: billId ? null : (delivery || null),
