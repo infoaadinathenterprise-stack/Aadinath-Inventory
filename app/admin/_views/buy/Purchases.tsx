@@ -44,6 +44,11 @@ export default function Purchases() {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<number | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
+  const [view, setView] = useState<'purchases' | 'bills'>('purchases');
+  const [billDetail, setBillDetail] = useState<number | null>(null);
+  const [shareEdits, setShareEdits] = useState<Record<number, string>>({});
+  const [savingShares, setSavingShares] = useState(false);
+  const [billPhotoUrl, setBillPhotoUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const tt = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -94,6 +99,10 @@ export default function Purchases() {
     const row = detail == null ? null : purchases.find(p => p.purchase_id === detail);
     if (row?.bill_image_url) receiptLink(row.bill_image_url).then(setBillUrl); else setBillUrl(null);
   }, [detail, purchases]);
+  useEffect(() => {
+    const b = billDetail == null ? null : bills.find(x => x.bill_id === billDetail);
+    if (b?.bill_image_url) receiptLink(b.bill_image_url).then(setBillPhotoUrl); else setBillPhotoUrl(null);
+  }, [billDetail, bills]);
 
   const supName = (id: number | null) => suppliers.find(s => s.id === id)?.name ?? (id == null ? 'No supplier' : `#${id}`);
   const prodName = (id: number) => products.find(p => p.product_id === id)?.product_name ?? `#${id}`;
@@ -102,6 +111,8 @@ export default function Purchases() {
   const billById = (id: number | null) => id == null ? undefined : bills.find(b => b.bill_id === id);
   const countOnBill = (billId: number) => purchases.filter(p => p.transporter_bill_id === billId).length;
   const billsForTransporter = useMemo(() => transporterId === '' ? [] : bills.filter(b => b.transporter_id === transporterId), [bills, transporterId]);
+  const purchasesOnBill = (billId: number) => purchases.filter(p => p.transporter_bill_id === billId);
+  const sumShares = (billId: number) => purchasesOnBill(billId).reduce((s, p) => s + (p.delivery_charge ?? 0), 0);
   const lineNet = (l: Line) => { const q = parseInt(l.qty) || 0; const p = parseFloat(l.price) || 0; const d = parseFloat(l.disc) || 0; return q * p * (1 - Math.min(Math.max(d, 0), 100) / 100); };
   const subtotal = useMemo(() => lines.reduce((s, l) => s + lineNet(l), 0), [lines]);
   const delivery = parseFloat(deliveryCharge) || 0;
@@ -218,18 +229,46 @@ export default function Purchases() {
     finally { setBusy(false); }
   }
 
+  function openBill(billId: number) {
+    setBillDetail(billId);
+    setShareEdits(Object.fromEntries(purchases.filter(p => p.transporter_bill_id === billId).map(p => [p.purchase_id, String(p.delivery_charge ?? 0)])));
+  }
+  async function saveShares(billId: number) {
+    setSavingShares(true);
+    try {
+      for (const p of purchases.filter(x => x.transporter_bill_id === billId)) {
+        const v = Math.round(parseFloat(shareEdits[p.purchase_id] ?? '') || 0);
+        if (v !== (p.delivery_charge ?? 0)) await supabase.from('purchases').update({ delivery_charge: v }).eq('purchase_id', p.purchase_id);
+      }
+      show('Transport shares saved', true); setBillDetail(null); load();
+    } catch (e) { show(e instanceof Error ? e.message : 'Could not save shares', false); }
+    finally { setSavingShares(false); }
+  }
+
   const when = (iso: string | null) => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   const detailRow = detail == null ? null : purchases.find(p => p.purchase_id === detail);
   const detailItems = detail == null ? [] : (itemsByPurchase[detail] ?? []);
+  const detailSubtotal = detailItems.reduce((s, it) => s + (it.total_price ?? 0), 0);
+  const detailShare = detailRow?.delivery_charge ?? 0; // this purchase's transport cost
+  const billDetailRow = billDetail == null ? null : bills.find(b => b.bill_id === billDetail) ?? null;
+  const billPurchases = billDetail == null ? [] : purchases.filter(p => p.transporter_bill_id === billDetail);
+  const billShareSum = billPurchases.reduce((s, p) => s + (Math.round(parseFloat(shareEdits[p.purchase_id] ?? '') || 0)), 0);
 
   return (
     <>
       <div className="ops-pagehead">
-        <div><h2 style={{ fontSize: 17 }}>Purchases</h2><p>{purchases.length} recorded · goods received into stock</p></div>
-        <button className="ops-btn primary" onClick={() => { resetForm(); setOpen(true); }}>+ Record purchase</button>
+        <div><h2 style={{ fontSize: 17 }}>{view === 'bills' ? 'Transporter bills' : 'Purchases'}</h2><p>{view === 'bills' ? `${bills.length} bill${bills.length === 1 ? '' : 's'} · one lorry, several orders` : `${purchases.length} recorded · goods received into stock`}</p></div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 4, background: 'var(--surface-2)', border: '1px solid var(--line)', borderRadius: 10, padding: 4 }}>
+            {(['purchases', 'bills'] as const).map(v => (
+              <button key={v} onClick={() => setView(v)} style={{ border: 0, borderRadius: 7, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', background: view === v ? 'var(--surface)' : 'transparent', color: view === v ? 'var(--ink)' : 'var(--ink-2)', boxShadow: view === v ? 'var(--shadow)' : 'none' }}>{v === 'bills' ? 'Transporter bills' : 'Purchases'}</button>
+            ))}
+          </div>
+          {view === 'purchases' && <button className="ops-btn primary" onClick={() => { resetForm(); setOpen(true); }}>+ Record purchase</button>}
+        </div>
       </div>
 
-      {loading ? <div className="ops-spin" /> : purchases.length === 0 ? (
+      {view === 'purchases' && (loading ? <div className="ops-spin" /> : purchases.length === 0 ? (
         <div className="ops-card"><div className="ops-empty">No purchases yet. Record one to bring goods into stock.</div></div>
       ) : (
         <div className="ops-tablewrap">
@@ -253,7 +292,35 @@ export default function Purchases() {
             </tbody>
           </table>
         </div>
-      )}
+      ))}
+
+      {view === 'bills' && (loading ? <div className="ops-spin" /> : bills.length === 0 ? (
+        <div className="ops-card"><div className="ops-empty">No transporter bills yet. While recording a purchase, pick a transporter and choose &ldquo;New shared bill&rdquo;.</div></div>
+      ) : (
+        <div className="ops-tablewrap">
+          <table className="ops-table">
+            <thead><tr><th>#</th><th>Transporter</th><th>Date</th><th className="num">Total</th><th className="num">Orders</th><th className="num">Allocated</th><th></th></tr></thead>
+            <tbody>
+              {bills.map(b => {
+                const n = countOnBill(b.bill_id);
+                const alloc = sumShares(b.bill_id);
+                const rem = Math.round((b.total_charge ?? 0) - alloc);
+                return (
+                  <tr key={b.bill_id} onClick={() => openBill(b.bill_id)} style={{ cursor: 'pointer' }}>
+                    <td className="mono">#{b.bill_id}</td>
+                    <td style={{ fontWeight: 600 }}>{trName(b.transporter_id)}</td>
+                    <td>{when(b.bill_date)}</td>
+                    <td className="num mono" style={{ fontWeight: 700 }}>{fmtKsh(b.total_charge)}</td>
+                    <td className="num mono">{n}</td>
+                    <td className="num mono">{fmtKsh(alloc)}{rem !== 0 && <span className="ops-tag amber" style={{ marginLeft: 4 }}>{rem > 0 ? `${fmtKsh(rem)} left` : `over ${fmtKsh(-rem)}`}</span>}</td>
+                    <td className="num" style={{ color: 'var(--ink-3)' }}>›</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ))}
 
       {/* Record purchase modal */}
       {open && (
@@ -345,10 +412,13 @@ export default function Purchases() {
               </div>
               <div className="ops-tablewrap">
                 <table className="ops-table">
-                  <thead><tr><th>Product</th><th>Into</th><th className="num">Qty</th><th className="num">Unit</th><th className="num">Total</th></tr></thead>
+                  <thead><tr><th>Product</th><th>Into</th><th className="num">Qty</th><th className="num">Unit</th><th className="num">Total</th><th className="num">Suggested</th></tr></thead>
                   <tbody>
                     {detailItems.map(it => {
                       const over = isOverpay(it.product_id, it.unit_price);
+                      const lineShare = detailSubtotal > 0 ? detailShare * ((it.total_price ?? 0) / detailSubtotal) : 0;
+                      const perUnit = it.quantity > 0 ? lineShare / it.quantity : 0;
+                      const suggested = it.unit_price != null ? Math.round(((it.unit_price ?? 0) + perUnit) * 1.3) : null;
                       return (
                         <tr key={it.id}>
                           <td style={{ fontWeight: 600 }}>{prodName(it.product_id)}</td>
@@ -356,12 +426,14 @@ export default function Purchases() {
                           <td className="num mono">{it.quantity}</td>
                           <td className="num mono">{fmtKsh(it.unit_price)}{over && <span className="ops-tag amber" style={{ marginLeft: 4 }}>overpay</span>}</td>
                           <td className="num mono" style={{ fontWeight: 700 }}>{fmtKsh(it.total_price)}</td>
+                          <td className="num mono" title="unit cost + transport share + 30%" style={{ color: 'var(--teal)', fontWeight: 700 }}>{suggested != null ? fmtKsh(suggested) : '—'}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>Suggested = unit cost + this order&rsquo;s transport share ({fmtKsh(detailShare)}, split across lines by value) + 30% margin.</div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, fontWeight: 800, fontSize: 16 }}><span>Total</span><span className="mono">{fmtKsh(detailRow.total_amount)}</span></div>
               {detailRow.bill_image_url && <div style={{ marginTop: 12 }}>{billUrl ? <a href={billUrl} target="_blank" rel="noreferrer" className="ops-btn" style={{ textDecoration: 'none' }}>🧾 View bill photo</a> : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>loading bill…</span>}</div>}
             </div>
@@ -374,6 +446,38 @@ export default function Purchases() {
                   <button className="ops-btn danger" style={{ flex: 1, justifyContent: 'center' }} disabled={busy} onClick={() => removePurchase(detailRow.purchase_id)}>{busy ? 'Deleting…' : 'Confirm — reverse stock & delete'}</button>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Transporter bill detail */}
+      {billDetailRow && (
+        <div className="ops-overlay" onClick={() => setBillDetail(null)}>
+          <div className="ops-modal" onClick={e => e.stopPropagation()}>
+            <div className="mh"><h3>Transporter bill #{billDetailRow.bill_id}</h3><button className="x" onClick={() => setBillDetail(null)}>×</button></div>
+            <div className="mb">
+              <div className="ops-grid-2" style={{ marginBottom: 12 }}>
+                <div><div className="ops-lbl">Transporter</div><div style={{ fontWeight: 600 }}>{trName(billDetailRow.transporter_id)}</div></div>
+                <div><div className="ops-lbl">Date</div><div>{when(billDetailRow.bill_date)}</div></div>
+                <div><div className="ops-lbl">Total charge</div><div className="mono" style={{ fontWeight: 700 }}>{fmtKsh(billDetailRow.total_charge)}</div></div>
+                <div><div className="ops-lbl">Remainder</div>{(() => { const rem = Math.round((billDetailRow.total_charge ?? 0) - billShareSum); return <div className="mono" style={{ fontWeight: 700, color: rem === 0 ? 'var(--green)' : 'var(--amber)' }}>{fmtKsh(rem)}{rem !== 0 ? (rem > 0 ? ' left' : ' over') : ''}</div>; })()}</div>
+              </div>
+              <label className="ops-lbl">Transport share per order <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(edit so they add up to the total)</span></label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                {billPurchases.map(p => (
+                  <div key={p.purchase_id} style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: 8, alignItems: 'center' }}>
+                    <div style={{ fontSize: 13, minWidth: 0 }}><b className="mono">#{p.purchase_id}</b> · {supName(p.supplier_id)} <span style={{ color: 'var(--ink-3)' }}>· goods {fmtKsh(p.total_amount)}</span></div>
+                    <input type="number" min="0" value={shareEdits[p.purchase_id] ?? ''} onChange={e => setShareEdits(s => ({ ...s, [p.purchase_id]: e.target.value }))} onWheel={e => e.currentTarget.blur()} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '7px 9px', fontFamily: 'inherit', textAlign: 'right' }} />
+                  </div>
+                ))}
+                {billPurchases.length === 0 && <div style={{ fontSize: 13, color: 'var(--ink-3)' }}>No purchases on this bill yet.</div>}
+              </div>
+              {billDetailRow.bill_image_url && <div style={{ marginTop: 12 }}>{billPhotoUrl ? <a href={billPhotoUrl} target="_blank" rel="noreferrer" className="ops-btn" style={{ textDecoration: 'none' }}>🧾 View transporter bill photo</a> : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>loading photo…</span>}</div>}
+            </div>
+            <div className="mf">
+              <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setBillDetail(null)}>Close</button>
+              <button className="ops-btn primary" style={{ flex: 1, justifyContent: 'center' }} disabled={savingShares || billPurchases.length === 0} onClick={() => saveShares(billDetailRow.bill_id)}>{savingShares ? 'Saving…' : 'Save shares'}</button>
             </div>
           </div>
         </div>
