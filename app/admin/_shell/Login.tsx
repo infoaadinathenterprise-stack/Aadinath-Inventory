@@ -29,7 +29,7 @@ export default function Login({ onSuccess }: { onSuccess: () => void }) {
     <div className="ops-root" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
       <form onSubmit={submit} style={{ width: '100%', maxWidth: 380, background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 16, boxShadow: '0 12px 40px rgba(16,24,40,.08)', padding: 30 }}>
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <span style={{ width: 52, height: 52, borderRadius: 14, background: 'linear-gradient(135deg,#18a07c,#0f6e56)', color: '#fff', fontWeight: 800, fontSize: 17, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>JA</span>
+          <img src="/logo.svg" alt="" width={52} height={52} style={{ display: 'inline-block', marginBottom: 12 }} />
           <div style={{ fontSize: 19, fontWeight: 750, letterSpacing: '-.01em' }}>Jay Aadinath Enterprises Ltd</div>
           <span className="ops-tag teal" style={{ marginTop: 8, display: 'inline-block', letterSpacing: '.12em' }}>STAFF PANEL</span>
         </div>

@@ -59,7 +59,7 @@ export default function AdminShell({
 
         <aside className={`ops-rail${open ? ' open' : ''}`}>
           <div className="ops-brand">
-            <span className="logo">JA</span>
+            <img className="logo" src="/logo.svg" alt="" width={36} height={36} />
             <span><b>Jay Aadinath</b><small>Enterprises Ltd</small></span>
             <button className="ops-railclose" aria-label="Close menu" onClick={() => setOpen(false)}>×</button>
           </div>
