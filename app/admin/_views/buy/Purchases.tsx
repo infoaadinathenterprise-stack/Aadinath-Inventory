@@ -11,8 +11,9 @@ import { localDay } from '@/lib/day';
 const fmtKsh = (n: number | null | undefined) => n == null ? '—' : 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 const todayISO = () => localDay();
 
-interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null; transporter_id: number | null; delivery_charge: number | null; bill_image_url: string | null }
+interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null; transporter_id: number | null; delivery_charge: number | null; bill_image_url: string | null; transporter_bill_id: number | null }
 interface PItem { id: number; purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; location_id: number | null; discount_pct: number | null; tax_inclusive: boolean | null }
+interface BillRow { bill_id: number; transporter_id: number | null; total_charge: number | null; bill_image_url: string | null; bill_date: string | null }
 interface Line { key: number; productId: number | ''; qty: string; price: string; disc: string }
 
 // median unit cost across all recorded purchases, per product
@@ -38,6 +39,7 @@ export default function Purchases() {
   const [allItems, setAllItems] = useState<PItem[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: number; name: string }[]>([]);
   const [transporters, setTransporters] = useState<{ id: number; name: string }[]>([]);
+  const [bills, setBills] = useState<BillRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<number | null>(null);
@@ -55,21 +57,28 @@ export default function Purchases() {
   const [deliveryCharge, setDeliveryCharge] = useState('');
   const [vatIncl, setVatIncl] = useState(true);
   const [billFile, setBillFile] = useState<File | null>(null);
+  // Shared transporter bill: '' = one-off (use deliveryCharge), 'new' = create a
+  // new bill, number = attach to that existing bill. transBillFile = its photo.
+  const [billSel, setBillSel] = useState<'' | 'new' | number>('');
+  const [billTotal, setBillTotal] = useState('');
+  const [transBillFile, setTransBillFile] = useState<File | null>(null);
   const [billUrl, setBillUrl] = useState<string | null>(null);
   const [lines, setLines] = useState<Line[]>([{ key: 1, productId: '', qty: '1', price: '', disc: '' }]);
   const [saving, setSaving] = useState(false);
   const nextKey = useRef(2);
 
   const load = useCallback(async () => {
-    const [p, s, tr] = await Promise.all([
-      supabase.from('purchases').select('purchase_id, supplier_id, purchase_date, total_amount, status, notes, transporter_id, delivery_charge, bill_image_url').order('purchase_id', { ascending: false }).limit(100),
+    const [p, s, tr, tb] = await Promise.all([
+      supabase.from('purchases').select('purchase_id, supplier_id, purchase_date, total_amount, status, notes, transporter_id, delivery_charge, bill_image_url, transporter_bill_id').order('purchase_id', { ascending: false }).limit(100),
       supabase.from('suppliers').select('supplier_id, supplier_name').eq('active_status', true).order('supplier_name'),
       supabase.from('transporters').select('transporter_id, transporter_name').eq('active_status', true).order('transporter_name'),
+      supabase.from('transporter_bills').select('bill_id, transporter_id, total_charge, bill_image_url, bill_date').order('bill_id', { ascending: false }).limit(200),
     ]);
     const purchaseRows = (p.data ?? []) as PurchaseRow[];
     setPurchases(purchaseRows);
     setSuppliers((s.data ?? []).map(r => ({ id: r.supplier_id, name: r.supplier_name })));
     setTransporters((tr.data ?? []).map(r => ({ id: r.transporter_id, name: r.transporter_name })));
+    setBills((tb.data ?? []) as BillRow[]);
     // Load items for exactly the purchases shown (was a global .limit(2000), which
     // dropped some purchases' lines once the table grew past 2000 rows).
     const ids = purchaseRows.map(r => r.purchase_id);
@@ -90,6 +99,9 @@ export default function Purchases() {
   const prodName = (id: number) => products.find(p => p.product_id === id)?.product_name ?? `#${id}`;
   const locName = (id: number | null) => id == null ? '—' : (locations.find(l => l.location_id === id)?.location_name ?? `Loc ${id}`);
   const trName = (id: number | null) => transporters.find(t => t.id === id)?.name ?? (id == null ? '—' : `#${id}`);
+  const billById = (id: number | null) => id == null ? undefined : bills.find(b => b.bill_id === id);
+  const countOnBill = (billId: number) => purchases.filter(p => p.transporter_bill_id === billId).length;
+  const billsForTransporter = useMemo(() => transporterId === '' ? [] : bills.filter(b => b.transporter_id === transporterId), [bills, transporterId]);
   const lineNet = (l: Line) => { const q = parseInt(l.qty) || 0; const p = parseFloat(l.price) || 0; const d = parseFloat(l.disc) || 0; return q * p * (1 - Math.min(Math.max(d, 0), 100) / 100); };
   const subtotal = useMemo(() => lines.reduce((s, l) => s + lineNet(l), 0), [lines]);
   const delivery = parseFloat(deliveryCharge) || 0;
@@ -108,18 +120,39 @@ export default function Purchases() {
   function setLine(key: number, patch: Partial<Line>) { setLines(ls => ls.map(l => l.key === key ? { ...l, ...patch } : l)); }
   function addLine() { setLines(ls => [...ls, { key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
   function rmLine(key: number) { setLines(ls => ls.length === 1 ? ls : ls.filter(l => l.key !== key)); }
-  function resetForm() { setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
+  function resetForm() { setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFile(null); setBillSel(''); setBillTotal(''); setTransBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
 
   async function save() {
     const items = lines.filter(l => l.productId !== '' && (parseInt(l.qty) || 0) > 0);
     if (items.length === 0) { show('Add at least one item', false); return; }
+    if (billSel === 'new' && transporterId === '') { show('Pick a transporter for the new bill', false); return; }
     setSaving(true);
     try {
+      // Resolve the shared transporter bill (create new / link existing / none).
+      let billId: number | null = null;
+      let billTotalCharge = 0;
+      let effTransporter: number | null = transporterId === '' ? null : transporterId;
+      if (billSel === 'new') {
+        const { data: bill, error: be } = await supabase.from('transporter_bills')
+          .insert({ transporter_id: transporterId === '' ? null : transporterId, total_charge: parseFloat(billTotal) || null, bill_date: date })
+          .select('bill_id, total_charge').single();
+        if (be || !bill) throw be ?? new Error('Could not create transporter bill');
+        billId = (bill as { bill_id: number }).bill_id;
+        billTotalCharge = (bill as { total_charge: number | null }).total_charge ?? 0;
+        if (transBillFile) { try { const path = await uploadReceipt(billId, transBillFile); await supabase.from('transporter_bills').update({ bill_image_url: path }).eq('bill_id', billId); } catch { /* photo optional */ } }
+      } else if (typeof billSel === 'number') {
+        billId = billSel;
+        const b = billById(billId);
+        billTotalCharge = b?.total_charge ?? 0;
+        effTransporter = b?.transporter_id ?? effTransporter;
+      }
+
       const { data: pur, error: pe } = await supabase.from('purchases').insert({
         supplier_id: supplierId === '' ? null : supplierId, purchase_date: date,
         total_amount: total, status: 'COMPLETED',
-        transporter_id: transporterId === '' ? null : transporterId,
-        delivery_charge: delivery || null,
+        transporter_id: effTransporter,
+        transporter_bill_id: billId,
+        delivery_charge: billId ? null : (delivery || null),
       }).select('purchase_id').single();
       if (pe || !pur) throw pe ?? new Error('Could not create purchase');
       const pid = (pur as { purchase_id: number }).purchase_id;
@@ -145,6 +178,15 @@ export default function Purchases() {
       if (billFile) {
         try { const path = await uploadReceipt(pid, billFile); await supabase.from('purchases').update({ bill_image_url: path }).eq('purchase_id', pid); }
         catch (e) { show(e instanceof Error ? `Saved, but bill image failed: ${e.message}` : 'Saved, bill image failed', false); }
+      }
+
+      // Even-split the transporter charge across every purchase now on this bill;
+      // the owner fine-tunes each share later in the bill view.
+      if (billId) {
+        const { data: list } = await supabase.from('purchases').select('purchase_id').eq('transporter_bill_id', billId);
+        const n = (list ?? []).length || 1;
+        const share = Math.round((billTotalCharge || 0) / n);
+        await supabase.from('purchases').update({ delivery_charge: share }).eq('transporter_bill_id', billId);
       }
 
       show(`Purchase #${pid} recorded · ${fmtKsh(total)}`, true);
@@ -225,9 +267,27 @@ export default function Purchases() {
               </div>
               <div className="ops-field"><label>Goods received into</label><select value={locId} onChange={e => setLocId(Number(e.target.value))}>{locations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}</select></div>
               <div className="ops-grid-2">
-                <div className="ops-field"><label>Transporter</label><select value={transporterId} onChange={e => setTransporterId(e.target.value === '' ? '' : Number(e.target.value))}><option value="">— none —</option>{transporters.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
-                <div className="ops-field"><label>Delivery charge</label><input type="number" min="0" value={deliveryCharge} onChange={e => setDeliveryCharge(e.target.value)} onWheel={e => e.currentTarget.blur()} placeholder="0" /></div>
+                <div className="ops-field"><label>Transporter</label><select value={transporterId} onChange={e => { setTransporterId(e.target.value === '' ? '' : Number(e.target.value)); setBillSel(''); }}><option value="">— none —</option>{transporters.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
+                {billSel === '' && <div className="ops-field"><label>Delivery charge</label><input type="number" min="0" value={deliveryCharge} onChange={e => setDeliveryCharge(e.target.value)} onWheel={e => e.currentTarget.blur()} placeholder="0" /></div>}
               </div>
+              {transporterId !== '' && (
+                <div className="ops-field"><label>Transporter bill <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(share one bill across several purchases)</span></label>
+                  <select value={String(billSel)} onChange={e => setBillSel(e.target.value === '' ? '' : e.target.value === 'new' ? 'new' : Number(e.target.value))}>
+                    <option value="">One-off — this delivery only</option>
+                    {billsForTransporter.map(b => <option key={b.bill_id} value={b.bill_id}>{when(b.bill_date)} · {fmtKsh(b.total_charge)} · {countOnBill(b.bill_id)} order{countOnBill(b.bill_id) === 1 ? '' : 's'}</option>)}
+                    <option value="new">+ New shared bill</option>
+                  </select>
+                </div>
+              )}
+              {billSel === 'new' && (
+                <div className="ops-grid-2">
+                  <div className="ops-field"><label>Bill total (Ksh)</label><input type="number" min="0" value={billTotal} onChange={e => setBillTotal(e.target.value)} onWheel={e => e.currentTarget.blur()} placeholder="e.g. 10000" /></div>
+                  <div className="ops-field"><label>Transporter bill photo {transBillFile && <span style={{ color: 'var(--teal)' }}>· {transBillFile.name}</span>}</label><input type="file" accept="image/*" onChange={e => setTransBillFile(e.target.files?.[0] ?? null)} style={{ fontSize: 13 }} /></div>
+                </div>
+              )}
+              {typeof billSel === 'number' && (() => { const b = billById(billSel); const n = countOnBill(billSel) + 1; const share = b?.total_charge ? Math.round(b.total_charge / n) : 0; return (
+                <div style={{ fontSize: 12, color: 'var(--ink-2)', margin: '-2px 0 8px' }}>Joins bill #{billSel} ({fmtKsh(b?.total_charge)}). Shares re-even to ≈ {fmtKsh(share)} each across {n} order{n === 1 ? '' : 's'}; fine-tune later in Transporter bills.</div>
+              ); })()}
               <label className="ops-lbl">Items <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(qty · unit price · discount %)</span></label>
               {lines.map(l => {
                 const prod = products.find(p => p.product_id === Number(l.productId));
