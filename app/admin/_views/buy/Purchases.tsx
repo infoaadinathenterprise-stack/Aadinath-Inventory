@@ -75,7 +75,9 @@ export default function Purchases() {
   const [transporterId, setTransporterId] = useState<number | ''>('');
   const [deliveryCharge, setDeliveryCharge] = useState('');
   const [vatIncl, setVatIncl] = useState(true);
-  const [billFiles, setBillFiles] = useState<File[]>([]); // invoice pages (can be several)
+  const [billFiles, setBillFiles] = useState<File[]>([]); // NEW invoice pages to add
+  const [existingBills, setExistingBills] = useState<string[]>([]);      // pages already on the purchase (raw, kept on save)
+  const [existingBillUrls, setExistingBillUrls] = useState<string[]>([]); // resolved for display in the edit form
   // Shared transporter bill: '' = one-off (use deliveryCharge), 'new' = create a
   // new bill, number = attach to that existing bill. transBillFile = its photo.
   const [billSel, setBillSel] = useState<'' | 'new' | number>('');
@@ -132,6 +134,14 @@ export default function Purchases() {
     (isDirectUrl(path) ? Promise.resolve(path) : receiptLink(path).then(s => s ?? '')).then(u => { if (!cancelled) setTransportImg(u || null); });
     return () => { cancelled = true; };
   }, [detail, purchases]);
+  // Resolve the edit form's existing invoice pages for display (thumbnails).
+  useEffect(() => {
+    if (existingBills.length === 0) { setExistingBillUrls([]); return; }
+    let cancelled = false;
+    Promise.all(existingBills.map(u => isDirectUrl(u) ? Promise.resolve(u) : receiptLink(u).then(s => s ?? '')))
+      .then(list => { if (!cancelled) setExistingBillUrls(list); });
+    return () => { cancelled = true; };
+  }, [existingBills]);
   // Always fetch the open purchase's items directly, so the detail shows them
   // regardless of the bulk list load (and stays fresh after an edit).
   useEffect(() => {
@@ -174,15 +184,17 @@ export default function Purchases() {
   function setLine(key: number, patch: Partial<Line>) { setLines(ls => ls.map(l => l.key === key ? { ...l, ...patch } : l)); }
   function addLine() { setLines(ls => [...ls, { key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
   function rmLine(key: number) { setLines(ls => ls.length === 1 ? ls : ls.filter(l => l.key !== key)); }
-  function resetForm() { setEditId(null); setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFiles([]); setBillSel(''); setBillTotal(''); setTransBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
+  function resetForm() { setEditId(null); setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFiles([]); setExistingBills([]); setExistingBillUrls([]); setBillSel(''); setBillTotal(''); setTransBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
 
   // Upload one or more invoice pages for a purchase and store them together as a
   // JSON array in bill_image_url (the detail view + lightbox already read arrays).
-  async function uploadBills(pid: number, files: File[]): Promise<void> {
-    if (!files.length) return;
-    const paths: string[] = [];
+  // Store a purchase's invoice pages: the kept existing pages + any new uploads,
+  // as a JSON array in bill_image_url (null when none remain). New purchases pass
+  // existing = []; edits pass the kept pages, so new pages are APPENDED, not replaced.
+  async function saveBills(pid: number, existing: string[], files: File[]): Promise<void> {
+    const paths: string[] = [...existing];
     for (const f of files) { try { paths.push(await uploadReceipt(pid, f)); } catch { /* skip a failed page */ } }
-    if (paths.length) await supabase.from('purchases').update({ bill_image_url: JSON.stringify(paths) }).eq('purchase_id', pid);
+    await supabase.from('purchases').update({ bill_image_url: paths.length ? JSON.stringify(paths) : null }).eq('purchase_id', pid);
   }
 
   // Open the record form pre-filled from an existing purchase (edit mode). The
@@ -197,7 +209,7 @@ export default function Purchases() {
     setLocId(its[0]?.location_id ?? locId);
     setTransporterId(row.transporter_id ?? '');
     setBillSel(row.transporter_bill_id ?? '');
-    setBillTotal(''); setTransBillFile(null); setBillFiles([]);
+    setBillTotal(''); setTransBillFile(null); setBillFiles([]); setExistingBills(parseBillUrls(row.bill_image_url));
     setDeliveryCharge(row.transporter_bill_id == null && row.delivery_charge != null ? String(row.delivery_charge) : '');
     setVatIncl(its[0]?.tax_inclusive ?? true);
     setLines(its.length ? its.map(it => ({ key: nextKey.current++, productId: it.product_id, qty: String(it.quantity), price: it.unit_price != null ? String(it.unit_price) : '', disc: it.discount_pct != null ? String(it.discount_pct) : '' })) : [{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]);
@@ -234,7 +246,7 @@ export default function Purchases() {
       if (curBill == null) { upd.transporter_id = transporterId === '' ? null : transporterId; upd.delivery_charge = delivery || null; }
       await supabase.from('purchases').update(upd).eq('purchase_id', editId);
       for (const l of items) if (l.price) await supabase.from('products').update({ buying_price: parseFloat(l.price) }).eq('product_id', Number(l.productId));
-      await uploadBills(editId, billFiles); // replaces the bill images only if new pages were chosen
+      await saveBills(editId, existingBills, billFiles); // keep existing pages + append any new ones
 
       show(`Purchase #${editId} updated`, true);
       setOpen(false); resetForm(); load(); refresh();
@@ -295,7 +307,7 @@ export default function Purchases() {
       }
       if (ops.length) await stockTxn(ops);
 
-      try { await uploadBills(pid, billFiles); } catch (e) { show(e instanceof Error ? `Saved, but bill image failed: ${e.message}` : 'Saved, bill image failed', false); }
+      try { if (billFiles.length) await saveBills(pid, [], billFiles); } catch (e) { show(e instanceof Error ? `Saved, but bill image failed: ${e.message}` : 'Saved, bill image failed', false); }
 
       // Even-split the transporter charge across every purchase now on this bill;
       // the owner fine-tunes each share later in the bill view.
@@ -431,7 +443,7 @@ export default function Purchases() {
       {/* Record purchase modal */}
       {open && (
         <div className="ops-overlay" onClick={() => { setOpen(false); setEditId(null); }}>
-          <div className="ops-modal" onClick={e => e.stopPropagation()}>
+          <div className="ops-modal" style={{ maxWidth: 640 }} onClick={e => e.stopPropagation()}>
             <div className="mh"><h3>{editId != null ? `Edit purchase #${editId}` : 'Record purchase'}</h3><button className="x" onClick={() => { setOpen(false); setEditId(null); }}>×</button></div>
             <div className="mb">
               <div className="ops-grid-2">
@@ -487,8 +499,23 @@ export default function Purchases() {
               <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer', marginTop: 12 }}>
                 <input type="checkbox" checked={vatIncl} onChange={e => setVatIncl(e.target.checked)} /> Prices include 16% VAT
               </label>
-              <div className="ops-field" style={{ marginTop: 10 }}><label>Bill / invoice photo{billFiles.length > 0 ? ` · ${billFiles.length} page${billFiles.length === 1 ? '' : 's'}` : ''} <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(pick several for a multi-page invoice)</span></label>
-                <input type="file" accept="image/*" multiple onChange={e => setBillFiles(Array.from(e.target.files ?? []))} style={{ fontSize: 13 }} /></div>
+              <div className="ops-field" style={{ marginTop: 10 }}>
+                <label>Bill / invoice photo{(existingBills.length + billFiles.length) > 0 ? ` · ${existingBills.length + billFiles.length} page${existingBills.length + billFiles.length === 1 ? '' : 's'}` : ''} <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(pick several for a multi-page invoice)</span></label>
+                {existingBills.length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                    {existingBills.map((_, i) => (
+                      <div key={i} style={{ position: 'relative' }}>
+                        {existingBillUrls[i]
+                          ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={existingBillUrls[i]} alt={`Page ${i + 1}`} onClick={() => openImage(existingBillUrls.filter(Boolean), i)} style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--line)', cursor: 'zoom-in' }} />
+                          : <div style={{ width: 52, height: 52, borderRadius: 8, border: '1px solid var(--line)', background: 'var(--surface-2)', fontSize: 10, color: 'var(--ink-3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>…</div>}
+                        <button type="button" onClick={() => { setExistingBills(b => b.filter((_, j) => j !== i)); setExistingBillUrls(u => u.filter((_, j) => j !== i)); }} aria-label="Remove page" style={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: 999, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--red)', cursor: 'pointer', fontSize: 12, lineHeight: 1, padding: 0 }}>×</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <input type="file" accept="image/*" multiple onChange={e => setBillFiles(Array.from(e.target.files ?? []))} style={{ fontSize: 13 }} />
+                {billFiles.length > 0 && <div style={{ fontSize: 11.5, color: 'var(--teal)', marginTop: 4 }}>+ {billFiles.length} new page{billFiles.length === 1 ? '' : 's'} to add</div>}
+              </div>
               <div style={{ marginTop: 10, borderTop: '1px solid var(--line-2)', paddingTop: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--ink-2)' }}><span>Subtotal</span><span className="mono">{fmtKsh(subtotal)}</span></div>
                 {delivery > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}><span>Delivery</span><span className="mono">{fmtKsh(delivery)}</span></div>}
