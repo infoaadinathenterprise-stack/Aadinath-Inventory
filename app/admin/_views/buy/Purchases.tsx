@@ -69,6 +69,8 @@ export default function Purchases() {
   const [billTotal, setBillTotal] = useState('');
   const [transBillFile, setTransBillFile] = useState<File | null>(null);
   const [billUrl, setBillUrl] = useState<string | null>(null);
+  const [billTried, setBillTried] = useState(false); // bill photo link resolved (ok or failed)
+  const [detailItemsLive, setDetailItemsLive] = useState<PItem[] | null>(null); // items fetched for the open detail
   const [lines, setLines] = useState<Line[]>([{ key: 1, productId: '', qty: '1', price: '', disc: '' }]);
   const [saving, setSaving] = useState(false);
   const nextKey = useRef(2);
@@ -98,8 +100,19 @@ export default function Purchases() {
   useEffect(() => { if (!locId && locations.length) setLocId(locations[0].location_id); }, [locations, locId]);
   useEffect(() => {
     const row = detail == null ? null : purchases.find(p => p.purchase_id === detail);
-    if (row?.bill_image_url) receiptLink(row.bill_image_url).then(setBillUrl); else setBillUrl(null);
+    setBillUrl(null); setBillTried(false);
+    if (row?.bill_image_url) receiptLink(row.bill_image_url).then(u => { setBillUrl(u); setBillTried(true); }); else setBillTried(true);
   }, [detail, purchases]);
+  // Always fetch the open purchase's items directly, so the detail shows them
+  // regardless of the bulk list load (and stays fresh after an edit).
+  useEffect(() => {
+    if (detail == null) { setDetailItemsLive(null); return; }
+    let cancelled = false;
+    setDetailItemsLive(null);
+    supabase.from('purchase_items').select('id, purchase_id, product_id, quantity, unit_price, total_price, location_id, discount_pct, tax_inclusive').eq('purchase_id', detail)
+      .then(({ data }) => { if (!cancelled) setDetailItemsLive((data ?? []) as PItem[]); });
+    return () => { cancelled = true; };
+  }, [detail]);
   useEffect(() => {
     const b = billDetail == null ? null : bills.find(x => x.bill_id === billDetail);
     if (b?.bill_image_url) receiptLink(b.bill_image_url).then(setBillPhotoUrl); else setBillPhotoUrl(null);
@@ -305,7 +318,7 @@ export default function Purchases() {
 
   const when = (iso: string | null) => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
   const detailRow = detail == null ? null : purchases.find(p => p.purchase_id === detail);
-  const detailItems = detail == null ? [] : (itemsByPurchase[detail] ?? []);
+  const detailItems = detail == null ? [] : (detailItemsLive ?? itemsByPurchase[detail] ?? []);
   const detailSubtotal = detailItems.reduce((s, it) => s + (it.total_price ?? 0), 0);
   const detailShare = detailRow?.delivery_charge ?? 0; // this purchase's transport cost
   const billDetailRow = billDetail == null ? null : bills.find(b => b.bill_id === billDetail) ?? null;
@@ -488,12 +501,13 @@ export default function Purchases() {
                         </tr>
                       );
                     })}
+                    {detailItems.length === 0 && <tr><td colSpan={6} style={{ color: 'var(--ink-3)', padding: '10px 2px' }}>{detailItemsLive === null ? 'Loading items…' : 'No products recorded on this purchase.'}</td></tr>}
                   </tbody>
                 </table>
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>Suggested = unit cost + this order&rsquo;s transport share ({fmtKsh(detailShare)}, split across lines by value) + 30% margin.</div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, fontWeight: 800, fontSize: 16 }}><span>Total</span><span className="mono">{fmtKsh(detailRow.total_amount)}</span></div>
-              {detailRow.bill_image_url && <div style={{ marginTop: 12 }}>{billUrl ? <a href={billUrl} target="_blank" rel="noreferrer" className="ops-btn" style={{ textDecoration: 'none' }}>🧾 View bill photo</a> : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>loading bill…</span>}</div>}
+              {detailRow.bill_image_url && <div style={{ marginTop: 12 }}>{billUrl ? <a href={billUrl} target="_blank" rel="noreferrer" className="ops-btn" style={{ textDecoration: 'none' }}>🧾 View bill photo</a> : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{billTried ? 'bill photo unavailable' : 'loading bill…'}</span>}</div>}
             </div>
             <div className="mf">
               {!confirmDel ? (
