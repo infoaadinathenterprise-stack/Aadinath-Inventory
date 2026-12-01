@@ -3,6 +3,7 @@ import { Inter, Plus_Jakarta_Sans, Manrope } from 'next/font/google';
 import './globals.css';
 import NavbarConditional from './components/NavbarConditional';
 import PreconnectSupabase from './components/PreconnectSupabase';
+import { LightboxProvider } from './components/Lightbox';
 import { SITE_URL, SITE_NAME, SITE_DESCRIPTION } from '@/lib/seo';
 
 const inter   = Inter({ subsets: ['latin'], variable: '--font-inter' });
@@ -58,9 +59,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${inter.variable} ${jakarta.variable} ${manrope.variable}`}>
       <body className="antialiased font-[var(--font-manrope)]">
         <div className="theme-light min-h-screen bg-navy text-slate-100">
-          <PreconnectSupabase />
-          <NavbarConditional />
-          {children}
+          <LightboxProvider>
+            <PreconnectSupabase />
+            <NavbarConditional />
+            {children}
+          </LightboxProvider>
         </div>
       </body>
     </html>

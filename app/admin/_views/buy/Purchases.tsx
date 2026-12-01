@@ -6,6 +6,7 @@ import { useProducts } from '@/lib/hooks/useProducts';
 import { stockTxn, type StockOp } from '@/lib/stockActions';
 import { uploadReceipt, receiptLink } from '@/lib/deliveryReceipt';
 import { DEFAULT_COMPANY_ID } from '@/lib/types';
+import { useLightbox } from '@/app/components/Lightbox';
 
 import { localDay } from '@/lib/day';
 const fmtKsh = (n: number | null | undefined) => n == null ? '—' : 'Ksh ' + Math.round(n).toLocaleString('en-KE');
@@ -46,6 +47,7 @@ const OVERPAY_FACTOR = 1.15; // 15% above the median flags as overpay
 
 export default function Purchases() {
   const { products, locations, refresh } = useProducts();
+  const { open: openImage } = useLightbox();
   const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
   const [allItems, setAllItems] = useState<PItem[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: number; name: string }[]>([]);
@@ -530,7 +532,7 @@ export default function Purchases() {
                     : billImages.length === 0 ? <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>bill photo unavailable</span>
                     : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{billImages.map((src, i) => (
                         /* eslint-disable-next-line @next/next/no-img-element */
-                        <a key={i} href={src} target="_blank" rel="noreferrer"><img src={src} alt={`Invoice ${i + 1}`} style={{ width: '100%', borderRadius: 10, border: '1px solid var(--line)', display: 'block' }} /></a>
+                        <img key={i} src={src} alt={`Invoice ${i + 1}`} onClick={() => openImage(billImages, i)} style={{ width: '100%', borderRadius: 10, border: '1px solid var(--line)', display: 'block', cursor: 'zoom-in' }} />
                       ))}</div>}
                 </div>
               )}
@@ -574,7 +576,7 @@ export default function Purchases() {
                 ))}
                 {billPurchases.length === 0 && <div style={{ fontSize: 13, color: 'var(--ink-3)' }}>No purchases on this bill yet.</div>}
               </div>
-              {billDetailRow.bill_image_url && <div style={{ marginTop: 12 }}>{billPhotoUrl ? <a href={billPhotoUrl} target="_blank" rel="noreferrer" className="ops-btn" style={{ textDecoration: 'none' }}>🧾 View transporter bill photo</a> : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>loading photo…</span>}</div>}
+              {billDetailRow.bill_image_url && <div style={{ marginTop: 12 }}>{billPhotoUrl ? <button className="ops-btn" onClick={() => openImage([billPhotoUrl])}>🧾 View transporter bill photo</button> : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>loading photo…</span>}</div>}
             </div>
             <div className="mf">
               <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setBillDetail(null)}>Close</button>

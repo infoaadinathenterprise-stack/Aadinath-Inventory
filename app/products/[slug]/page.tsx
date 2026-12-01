@@ -118,7 +118,7 @@ export default async function ProductPage(
           {/* Image */}
           <div className="relative rounded-2xl card-lux overflow-hidden aspect-square bg-surface2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image} alt={p.product_name} className="w-full h-full object-cover" />
+            <img src={image} alt={p.product_name} data-lb className="w-full h-full object-cover cursor-zoom-in" />
             {p.type && (
               <span className="absolute top-3 left-3 text-[10px] font-bold px-2.5 py-1 rounded-full glass border text-slate-200 uppercase tracking-wider">
                 {p.type}

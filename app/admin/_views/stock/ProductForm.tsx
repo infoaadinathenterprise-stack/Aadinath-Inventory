@@ -132,7 +132,7 @@ export default function ProductForm({
           <div className="ops-field">
             <label>Product photo (optional)</label>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              {image && /* eslint-disable-next-line @next/next/no-img-element */ <img src={image} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 9, border: '1px solid var(--line)' }} />}
+              {image && /* eslint-disable-next-line @next/next/no-img-element */ <img src={image} alt="" data-lb style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 9, border: '1px solid var(--line)', cursor: 'zoom-in' }} />}
               <button className="ops-btn" onClick={() => fileRef.current?.click()}>{image ? 'Replace photo' : 'Upload photo'}</button>
               {image && <button className="ops-btn" onClick={() => setImage(null)}>Remove</button>}
               <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { if (e.target.files?.[0]) pickImage(e.target.files[0]); e.target.value = ''; }} />
