@@ -75,6 +75,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
                     <div className="pn">{p.product_name}</div>
                     <div className="pb">{[p.brand, p.model, p.stock_keeping_unit].filter(Boolean).join(' · ') || p.type}</div>
                     <div className="pp mono">{p.selling_price != null ? fmtKsh(p.selling_price) : 'No price'}{isBoxLabel(p)}</div>
+                    {ppb > 0 && <div style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>{p.pcs_per_pack ? `${p.pcs_per_pack}/pack · ` : ''}{ppb}/box</div>}
                   </div>
                   {isAdmin && <button className="ops-btn" style={{ padding: '5px 9px', alignSelf: 'flex-start' }} onClick={() => setEdit({ product: p })}>Edit</button>}
                 </div>
@@ -87,7 +88,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
                     return (
                       <div className="loc" key={l.location_id}>
                         <span className="ln">{l.location_name}</span>
-                        <span className={`lq mono ${cls}`}>{tot}</span>
+                        <span className={`lq mono ${cls}`} title={`${tot} pcs total`} style={{ fontSize: ppb > 0 ? 11 : undefined }}>{hierStr(tot, ppb, p.pcs_per_pack ?? 0)}</span>
                         {isAdmin && (
                           <span className="pm">
                             <button onClick={() => setAdjust({ product: p, locationId: l.location_id, mode: 'remove' })} aria-label="Remove">−</button>
@@ -114,4 +115,16 @@ export default function Catalogue({ role }: { role: UserRole }) {
 function isBoxLabel(p: Product) {
   if ((p.pieces_per_box ?? 0) > 0 && p.box_selling_price != null) return ` · ${'Ksh ' + Math.round(p.box_selling_price).toLocaleString('en-KE')}/box`;
   return '';
+}
+
+// Break a piece total into the box → pack → pieces hierarchy (top-down), showing
+// only the units that apply. e.g. 1605 with box=800, pack=2 → "2 bx · 2 pk · 1 pc".
+function hierStr(total: number, perBox: number, perPack: number): string {
+  if (total <= 0) return '0';
+  if (perBox <= 0 && perPack <= 0) return String(total);
+  let rem = total; const parts: string[] = [];
+  if (perBox > 0) { const b = Math.floor(rem / perBox); if (b) parts.push(`${b} bx`); rem %= perBox; }
+  if (perPack > 0) { const k = Math.floor(rem / perPack); if (k) parts.push(`${k} pk`); rem %= perPack; }
+  if (rem > 0 || parts.length === 0) parts.push(`${rem} pc`);
+  return parts.join(' · ');
 }

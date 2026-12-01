@@ -23,7 +23,7 @@ function parseBillUrls(s: string | null): string[] {
 }
 const isDirectUrl = (u: string) => u.startsWith('data:') || u.startsWith('http://') || u.startsWith('https://');
 
-interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null; transporter_id: number | null; delivery_charge: number | null; bill_image_url: string | null; transporter_bill_id: number | null }
+interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null; transporter_id: number | null; delivery_charge: number | null; bill_image_url: string | null; transporter_bill_id: number | null; delivery_receipt_path: string | null }
 interface PItem { item_id: number; purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; location_id: number | null; discount_pct: number | null; tax_inclusive: boolean | null }
 interface BillRow { bill_id: number; transporter_id: number | null; total_charge: number | null; bill_image_url: string | null; bill_date: string | null }
 interface Line { key: number; productId: number | ''; qty: string; price: string; disc: string }
@@ -75,7 +75,7 @@ export default function Purchases() {
   const [transporterId, setTransporterId] = useState<number | ''>('');
   const [deliveryCharge, setDeliveryCharge] = useState('');
   const [vatIncl, setVatIncl] = useState(true);
-  const [billFile, setBillFile] = useState<File | null>(null);
+  const [billFiles, setBillFiles] = useState<File[]>([]); // invoice pages (can be several)
   // Shared transporter bill: '' = one-off (use deliveryCharge), 'new' = create a
   // new bill, number = attach to that existing bill. transBillFile = its photo.
   const [billSel, setBillSel] = useState<'' | 'new' | number>('');
@@ -83,6 +83,7 @@ export default function Purchases() {
   const [transBillFile, setTransBillFile] = useState<File | null>(null);
   const [billImages, setBillImages] = useState<string[]>([]); // resolved invoice image srcs
   const [billLoading, setBillLoading] = useState(false);
+  const [transportImg, setTransportImg] = useState<string | null>(null); // old transport bill photo (delivery_receipt_path)
   const [detailItemsLive, setDetailItemsLive] = useState<PItem[] | null>(null); // items fetched for the open detail
   const [lines, setLines] = useState<Line[]>([{ key: 1, productId: '', qty: '1', price: '', disc: '' }]);
   const [saving, setSaving] = useState(false);
@@ -90,7 +91,7 @@ export default function Purchases() {
 
   const load = useCallback(async () => {
     const [p, s, tr, tb] = await Promise.all([
-      supabase.from('purchases').select('purchase_id, supplier_id, purchase_date, total_amount, status, notes, transporter_id, delivery_charge, bill_image_url, transporter_bill_id').order('purchase_id', { ascending: false }).limit(100),
+      supabase.from('purchases').select('purchase_id, supplier_id, purchase_date, total_amount, status, notes, transporter_id, delivery_charge, bill_image_url, transporter_bill_id, delivery_receipt_path').order('purchase_id', { ascending: false }).limit(100),
       supabase.from('suppliers').select('supplier_id, supplier_name').eq('active_status', true).order('supplier_name'),
       supabase.from('transporters').select('transporter_id, transporter_name').eq('active_status', true).order('transporter_name'),
       supabase.from('transporter_bills').select('bill_id, transporter_id, total_charge, bill_image_url, bill_date').order('bill_id', { ascending: false }).limit(200),
@@ -119,6 +120,16 @@ export default function Purchases() {
     setBillImages([]); setBillLoading(true);
     Promise.all(raw.map(u => isDirectUrl(u) ? Promise.resolve(u) : receiptLink(u).then(s => s ?? '')))
       .then(list => { if (cancelled) return; setBillImages(list.filter(Boolean)); setBillLoading(false); });
+    return () => { cancelled = true; };
+  }, [detail, purchases]);
+  // Old transport bill photo (purchases.delivery_receipt_path, a storage path).
+  useEffect(() => {
+    const row = detail == null ? null : purchases.find(p => p.purchase_id === detail);
+    const path = row?.delivery_receipt_path ?? null;
+    if (!path) { setTransportImg(null); return; }
+    let cancelled = false;
+    setTransportImg(null);
+    (isDirectUrl(path) ? Promise.resolve(path) : receiptLink(path).then(s => s ?? '')).then(u => { if (!cancelled) setTransportImg(u || null); });
     return () => { cancelled = true; };
   }, [detail, purchases]);
   // Always fetch the open purchase's items directly, so the detail shows them
@@ -163,7 +174,16 @@ export default function Purchases() {
   function setLine(key: number, patch: Partial<Line>) { setLines(ls => ls.map(l => l.key === key ? { ...l, ...patch } : l)); }
   function addLine() { setLines(ls => [...ls, { key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
   function rmLine(key: number) { setLines(ls => ls.length === 1 ? ls : ls.filter(l => l.key !== key)); }
-  function resetForm() { setEditId(null); setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFile(null); setBillSel(''); setBillTotal(''); setTransBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
+  function resetForm() { setEditId(null); setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFiles([]); setBillSel(''); setBillTotal(''); setTransBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
+
+  // Upload one or more invoice pages for a purchase and store them together as a
+  // JSON array in bill_image_url (the detail view + lightbox already read arrays).
+  async function uploadBills(pid: number, files: File[]): Promise<void> {
+    if (!files.length) return;
+    const paths: string[] = [];
+    for (const f of files) { try { paths.push(await uploadReceipt(pid, f)); } catch { /* skip a failed page */ } }
+    if (paths.length) await supabase.from('purchases').update({ bill_image_url: JSON.stringify(paths) }).eq('purchase_id', pid);
+  }
 
   // Open the record form pre-filled from an existing purchase (edit mode). The
   // shared-bill transport share stays editable in the bill view, not here.
@@ -177,7 +197,7 @@ export default function Purchases() {
     setLocId(its[0]?.location_id ?? locId);
     setTransporterId(row.transporter_id ?? '');
     setBillSel(row.transporter_bill_id ?? '');
-    setBillTotal(''); setTransBillFile(null); setBillFile(null);
+    setBillTotal(''); setTransBillFile(null); setBillFiles([]);
     setDeliveryCharge(row.transporter_bill_id == null && row.delivery_charge != null ? String(row.delivery_charge) : '');
     setVatIncl(its[0]?.tax_inclusive ?? true);
     setLines(its.length ? its.map(it => ({ key: nextKey.current++, productId: it.product_id, qty: String(it.quantity), price: it.unit_price != null ? String(it.unit_price) : '', disc: it.discount_pct != null ? String(it.discount_pct) : '' })) : [{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]);
@@ -214,7 +234,7 @@ export default function Purchases() {
       if (curBill == null) { upd.transporter_id = transporterId === '' ? null : transporterId; upd.delivery_charge = delivery || null; }
       await supabase.from('purchases').update(upd).eq('purchase_id', editId);
       for (const l of items) if (l.price) await supabase.from('products').update({ buying_price: parseFloat(l.price) }).eq('product_id', Number(l.productId));
-      if (billFile) { try { const path = await uploadReceipt(editId, billFile); await supabase.from('purchases').update({ bill_image_url: path }).eq('purchase_id', editId); } catch { /* photo optional */ } }
+      await uploadBills(editId, billFiles); // replaces the bill images only if new pages were chosen
 
       show(`Purchase #${editId} updated`, true);
       setOpen(false); resetForm(); load(); refresh();
@@ -275,10 +295,7 @@ export default function Purchases() {
       }
       if (ops.length) await stockTxn(ops);
 
-      if (billFile) {
-        try { const path = await uploadReceipt(pid, billFile); await supabase.from('purchases').update({ bill_image_url: path }).eq('purchase_id', pid); }
-        catch (e) { show(e instanceof Error ? `Saved, but bill image failed: ${e.message}` : 'Saved, bill image failed', false); }
-      }
+      try { await uploadBills(pid, billFiles); } catch (e) { show(e instanceof Error ? `Saved, but bill image failed: ${e.message}` : 'Saved, bill image failed', false); }
 
       // Even-split the transporter charge across every purchase now on this bill;
       // the owner fine-tunes each share later in the bill view.
@@ -470,8 +487,8 @@ export default function Purchases() {
               <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer', marginTop: 12 }}>
                 <input type="checkbox" checked={vatIncl} onChange={e => setVatIncl(e.target.checked)} /> Prices include 16% VAT
               </label>
-              <div className="ops-field" style={{ marginTop: 10 }}><label>Bill / invoice photo {billFile && <span style={{ color: 'var(--teal)' }}>· {billFile.name}</span>}</label>
-                <input type="file" accept="image/*" onChange={e => setBillFile(e.target.files?.[0] ?? null)} style={{ fontSize: 13 }} /></div>
+              <div className="ops-field" style={{ marginTop: 10 }}><label>Bill / invoice photo{billFiles.length > 0 ? ` · ${billFiles.length} page${billFiles.length === 1 ? '' : 's'}` : ''} <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(pick several for a multi-page invoice)</span></label>
+                <input type="file" accept="image/*" multiple onChange={e => setBillFiles(Array.from(e.target.files ?? []))} style={{ fontSize: 13 }} /></div>
               <div style={{ marginTop: 10, borderTop: '1px solid var(--line-2)', paddingTop: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--ink-2)' }}><span>Subtotal</span><span className="mono">{fmtKsh(subtotal)}</span></div>
                 {delivery > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--ink-2)', marginTop: 3 }}><span>Delivery</span><span className="mono">{fmtKsh(delivery)}</span></div>}
@@ -534,6 +551,14 @@ export default function Purchases() {
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img key={i} src={src} alt={`Invoice ${i + 1}`} onClick={() => openImage(billImages, i)} style={{ width: '100%', borderRadius: 10, border: '1px solid var(--line)', display: 'block', cursor: 'zoom-in' }} />
                       ))}</div>}
+                </div>
+              )}
+              {detailRow.delivery_receipt_path && (
+                <div style={{ marginTop: 12 }}>
+                  <div className="ops-lbl" style={{ marginBottom: 6 }}>Transport bill</div>
+                  {transportImg
+                    ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={transportImg} alt="Transport bill" onClick={() => openImage([transportImg])} style={{ width: '100%', borderRadius: 10, border: '1px solid var(--line)', display: 'block', cursor: 'zoom-in' }} />
+                    : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>loading…</span>}
                 </div>
               )}
             </div>
