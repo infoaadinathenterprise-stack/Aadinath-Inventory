@@ -11,6 +11,17 @@ import { localDay } from '@/lib/day';
 const fmtKsh = (n: number | null | undefined) => n == null ? '—' : 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 const todayISO = () => localDay();
 
+// bill_image_url holds either a JSON array of data-URLs (older invoices, stored
+// inline in the DB) or a single value — a data-URL, an http(s) URL, or a storage
+// path (newer uploads). Parse to a list; a path is signed, the rest render as-is.
+function parseBillUrls(s: string | null): string[] {
+  if (!s) return [];
+  const t = s.trim();
+  if (t.startsWith('[')) { try { const a = JSON.parse(t); return Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string' && x.length > 0) : [s]; } catch { return [s]; } }
+  return [s];
+}
+const isDirectUrl = (u: string) => u.startsWith('data:') || u.startsWith('http://') || u.startsWith('https://');
+
 interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null; transporter_id: number | null; delivery_charge: number | null; bill_image_url: string | null; transporter_bill_id: number | null }
 interface PItem { item_id: number; purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; location_id: number | null; discount_pct: number | null; tax_inclusive: boolean | null }
 interface BillRow { bill_id: number; transporter_id: number | null; total_charge: number | null; bill_image_url: string | null; bill_date: string | null }
@@ -68,8 +79,8 @@ export default function Purchases() {
   const [billSel, setBillSel] = useState<'' | 'new' | number>('');
   const [billTotal, setBillTotal] = useState('');
   const [transBillFile, setTransBillFile] = useState<File | null>(null);
-  const [billUrl, setBillUrl] = useState<string | null>(null);
-  const [billTried, setBillTried] = useState(false); // bill photo link resolved (ok or failed)
+  const [billImages, setBillImages] = useState<string[]>([]); // resolved invoice image srcs
+  const [billLoading, setBillLoading] = useState(false);
   const [detailItemsLive, setDetailItemsLive] = useState<PItem[] | null>(null); // items fetched for the open detail
   const [lines, setLines] = useState<Line[]>([{ key: 1, productId: '', qty: '1', price: '', disc: '' }]);
   const [saving, setSaving] = useState(false);
@@ -100,8 +111,13 @@ export default function Purchases() {
   useEffect(() => { if (!locId && locations.length) setLocId(locations[0].location_id); }, [locations, locId]);
   useEffect(() => {
     const row = detail == null ? null : purchases.find(p => p.purchase_id === detail);
-    setBillUrl(null); setBillTried(false);
-    if (row?.bill_image_url) receiptLink(row.bill_image_url).then(u => { setBillUrl(u); setBillTried(true); }); else setBillTried(true);
+    const raw = parseBillUrls(row?.bill_image_url ?? null);
+    if (raw.length === 0) { setBillImages([]); setBillLoading(false); return; }
+    let cancelled = false;
+    setBillImages([]); setBillLoading(true);
+    Promise.all(raw.map(u => isDirectUrl(u) ? Promise.resolve(u) : receiptLink(u).then(s => s ?? '')))
+      .then(list => { if (cancelled) return; setBillImages(list.filter(Boolean)); setBillLoading(false); });
+    return () => { cancelled = true; };
   }, [detail, purchases]);
   // Always fetch the open purchase's items directly, so the detail shows them
   // regardless of the bulk list load (and stays fresh after an edit).
@@ -507,7 +523,17 @@ export default function Purchases() {
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>Suggested = unit cost + this order&rsquo;s transport share ({fmtKsh(detailShare)}, split across lines by value) + 30% margin.</div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12, fontWeight: 800, fontSize: 16 }}><span>Total</span><span className="mono">{fmtKsh(detailRow.total_amount)}</span></div>
-              {detailRow.bill_image_url && <div style={{ marginTop: 12 }}>{billUrl ? <a href={billUrl} target="_blank" rel="noreferrer" className="ops-btn" style={{ textDecoration: 'none' }}>🧾 View bill photo</a> : <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{billTried ? 'bill photo unavailable' : 'loading bill…'}</span>}</div>}
+              {detailRow.bill_image_url && (
+                <div style={{ marginTop: 12 }}>
+                  <div className="ops-lbl" style={{ marginBottom: 6 }}>Invoice photo{billImages.length > 1 ? `s (${billImages.length})` : ''}</div>
+                  {billLoading ? <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>loading…</span>
+                    : billImages.length === 0 ? <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>bill photo unavailable</span>
+                    : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{billImages.map((src, i) => (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <a key={i} href={src} target="_blank" rel="noreferrer"><img src={src} alt={`Invoice ${i + 1}`} style={{ width: '100%', borderRadius: 10, border: '1px solid var(--line)', display: 'block' }} /></a>
+                      ))}</div>}
+                </div>
+              )}
             </div>
             <div className="mf">
               {!confirmDel ? (
