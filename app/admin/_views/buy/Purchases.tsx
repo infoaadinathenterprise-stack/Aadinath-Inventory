@@ -479,19 +479,27 @@ export default function Purchases() {
                 const med = l.productId !== '' ? medians[Number(l.productId)] : undefined;
                 const over = isOverpay(Number(l.productId), parseFloat(l.price) || null);
                 return (
-                  <div key={l.key} style={{ marginBottom: 7 }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 52px 78px 48px 28px', gap: 6, alignItems: 'center' }}>
+                  <div key={l.key} style={{ marginBottom: 8, padding: 8, border: '1px solid var(--line)', borderRadius: 10, background: 'var(--surface)' }}>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
                       <select value={l.productId} onChange={e => { const v = e.target.value === '' ? '' : Number(e.target.value); const pr = products.find(p => p.product_id === Number(v)); setLine(l.key, { productId: v, price: l.price || (pr?.buying_price != null ? String(pr.buying_price) : '') }); }}
-                        style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', fontFamily: 'inherit', fontSize: 13, background: 'var(--surface-2)' }}>
+                        style={{ flex: 1, minWidth: 0, border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', fontFamily: 'inherit', fontSize: 13, background: 'var(--surface-2)' }}>
                         <option value="">Select product…</option>
                         {products.filter(p => p.active_status !== false).map(p => <option key={p.product_id} value={p.product_id}>{p.product_name}</option>)}
                       </select>
-                      <input type="number" min="1" value={l.qty} onChange={e => setLine(l.key, { qty: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder="qty" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px 4px', fontFamily: 'inherit', textAlign: 'center' }} />
-                      <input type="number" min="0" value={l.price} onChange={e => setLine(l.key, { price: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder={prod?.buying_price != null ? String(prod.buying_price) : 'price'} style={{ border: `1px solid ${over ? 'var(--amber)' : 'var(--line)'}`, borderRadius: 8, padding: '8px 4px', fontFamily: 'inherit', textAlign: 'right' }} />
-                      <input type="number" min="0" max="100" value={l.disc} onChange={e => setLine(l.key, { disc: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder="%" title="discount %" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px 4px', fontFamily: 'inherit', textAlign: 'center' }} />
                       <button className="cx" onClick={() => rmLine(l.key)} aria-label="Remove">×</button>
                     </div>
-                    {over && <div style={{ fontSize: 11, color: 'var(--amber)', marginTop: 3 }}>⚠ above usual cost (median {fmtKsh(med)})</div>}
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <label style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '.03em' }}>Qty
+                        <input type="number" min="1" value={l.qty} onChange={e => setLine(l.key, { qty: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder="qty" style={{ width: '100%', boxSizing: 'border-box', border: '1px solid var(--line)', borderRadius: 8, padding: '8px 6px', fontFamily: 'inherit', fontSize: 13, textAlign: 'center' }} />
+                      </label>
+                      <label style={{ flex: 1.3, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '.03em' }}>Unit price
+                        <input type="number" min="0" value={l.price} onChange={e => setLine(l.key, { price: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder={prod?.buying_price != null ? String(prod.buying_price) : 'price'} style={{ width: '100%', boxSizing: 'border-box', border: `1px solid ${over ? 'var(--amber)' : 'var(--line)'}`, borderRadius: 8, padding: '8px 6px', fontFamily: 'inherit', fontSize: 13, textAlign: 'right' }} />
+                      </label>
+                      <label style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '.03em' }}>Disc %
+                        <input type="number" min="0" max="100" value={l.disc} onChange={e => setLine(l.key, { disc: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder="0" style={{ width: '100%', boxSizing: 'border-box', border: '1px solid var(--line)', borderRadius: 8, padding: '8px 6px', fontFamily: 'inherit', fontSize: 13, textAlign: 'center' }} />
+                      </label>
+                    </div>
+                    {over && <div style={{ fontSize: 11, color: 'var(--amber)', marginTop: 6 }}>⚠ above usual cost (median {fmtKsh(med)})</div>}
                   </div>
                 );
               })}
