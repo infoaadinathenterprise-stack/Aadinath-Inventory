@@ -12,7 +12,7 @@ const fmtKsh = (n: number | null | undefined) => n == null ? '—' : 'Ksh ' + Ma
 const todayISO = () => localDay();
 
 interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchase_date: string | null; total_amount: number | null; status: string; notes: string | null; transporter_id: number | null; delivery_charge: number | null; bill_image_url: string | null; transporter_bill_id: number | null }
-interface PItem { id: number; purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; location_id: number | null; discount_pct: number | null; tax_inclusive: boolean | null }
+interface PItem { item_id: number; purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; location_id: number | null; discount_pct: number | null; tax_inclusive: boolean | null }
 interface BillRow { bill_id: number; transporter_id: number | null; total_charge: number | null; bill_image_url: string | null; bill_date: string | null }
 interface Line { key: number; productId: number | ''; qty: string; price: string; disc: string }
 
@@ -91,7 +91,7 @@ export default function Purchases() {
     // dropped some purchases' lines once the table grew past 2000 rows).
     const ids = purchaseRows.map(r => r.purchase_id);
     const it = ids.length
-      ? await supabase.from('purchase_items').select('id, purchase_id, product_id, quantity, unit_price, total_price, location_id, discount_pct, tax_inclusive').in('purchase_id', ids)
+      ? await supabase.from('purchase_items').select('item_id, purchase_id, product_id, quantity, unit_price, total_price, location_id, discount_pct, tax_inclusive').in('purchase_id', ids)
       : { data: [] as PItem[] };
     setAllItems((it.data ?? []) as PItem[]);
     setLoading(false);
@@ -109,7 +109,7 @@ export default function Purchases() {
     if (detail == null) { setDetailItemsLive(null); return; }
     let cancelled = false;
     setDetailItemsLive(null);
-    supabase.from('purchase_items').select('id, purchase_id, product_id, quantity, unit_price, total_price, location_id, discount_pct, tax_inclusive').eq('purchase_id', detail)
+    supabase.from('purchase_items').select('item_id, purchase_id, product_id, quantity, unit_price, total_price, location_id, discount_pct, tax_inclusive').eq('purchase_id', detail)
       .then(({ data }) => { if (!cancelled) setDetailItemsLive((data ?? []) as PItem[]); });
     return () => { cancelled = true; };
   }, [detail]);
@@ -491,7 +491,7 @@ export default function Purchases() {
                       const perUnit = it.quantity > 0 ? lineShare / it.quantity : 0;
                       const suggested = it.unit_price != null ? Math.round(((it.unit_price ?? 0) + perUnit) * 1.3) : null;
                       return (
-                        <tr key={it.id}>
+                        <tr key={it.item_id}>
                           <td style={{ fontWeight: 600 }}>{prodName(it.product_id)}</td>
                           <td style={{ color: 'var(--ink-3)' }}>{locName(it.location_id)}</td>
                           <td className="num mono">{it.quantity}</td>
