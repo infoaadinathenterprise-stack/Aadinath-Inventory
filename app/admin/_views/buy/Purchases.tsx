@@ -61,16 +61,22 @@ export default function Purchases() {
   const nextKey = useRef(2);
 
   const load = useCallback(async () => {
-    const [p, s, it, tr] = await Promise.all([
+    const [p, s, tr] = await Promise.all([
       supabase.from('purchases').select('purchase_id, supplier_id, purchase_date, total_amount, status, notes, transporter_id, delivery_charge, bill_image_url').order('purchase_id', { ascending: false }).limit(100),
       supabase.from('suppliers').select('supplier_id, supplier_name').eq('active_status', true).order('supplier_name'),
-      supabase.from('purchase_items').select('id, purchase_id, product_id, quantity, unit_price, total_price, location_id, discount_pct, tax_inclusive').limit(2000),
       supabase.from('transporters').select('transporter_id, transporter_name').eq('active_status', true).order('transporter_name'),
     ]);
-    setPurchases((p.data ?? []) as PurchaseRow[]);
+    const purchaseRows = (p.data ?? []) as PurchaseRow[];
+    setPurchases(purchaseRows);
     setSuppliers((s.data ?? []).map(r => ({ id: r.supplier_id, name: r.supplier_name })));
-    setAllItems((it.data ?? []) as PItem[]);
     setTransporters((tr.data ?? []).map(r => ({ id: r.transporter_id, name: r.transporter_name })));
+    // Load items for exactly the purchases shown (was a global .limit(2000), which
+    // dropped some purchases' lines once the table grew past 2000 rows).
+    const ids = purchaseRows.map(r => r.purchase_id);
+    const it = ids.length
+      ? await supabase.from('purchase_items').select('id, purchase_id, product_id, quantity, unit_price, total_price, location_id, discount_pct, tax_inclusive').in('purchase_id', ids)
+      : { data: [] as PItem[] };
+    setAllItems((it.data ?? []) as PItem[]);
     setLoading(false);
   }, []);
   useEffect(() => { load(); }, [load]);
