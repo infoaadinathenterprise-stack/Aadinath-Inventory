@@ -23,7 +23,7 @@ export default function Images() {
 
   const active = useMemo(() => products.filter(p => p.active_status !== false), [products]);
   const categories = useMemo(() => ['All', ...Array.from(new Set(active.map(p => p.type).filter(Boolean))).sort() as string[]], [active]);
-  const visible = useMemo(() => active.filter(p => (category === 'All' || p.type === category) && (!onlyMissing || !p.image_url)).sort((a, b) => a.product_name.localeCompare(b.product_name)), [active, category, onlyMissing]);
+  const visible = useMemo(() => active.filter(p => (category === 'All' || p.type === category) && (!onlyMissing || !p.image_url)), [active, category, onlyMissing]);
   const targets = useMemo(() => (onlyMissing ? active.filter(p => !p.image_url) : active), [active, onlyMissing]);
 
   function compress(file: File): Promise<string> {

@@ -1,15 +1,17 @@
 'use client';
 
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect, Fragment } from 'react';
 import { jsPDF } from 'jspdf';
 import { supabase } from '@/lib/supabase';
 import { useProducts } from '@/lib/hooks/useProducts';
 import type { Product } from '@/lib/types';
+import { sectionRuns } from '@/lib/productOrder';
+import RunHead from '../../_ui/RunHead';
 
 const DRAFT_KEY = 'aad_reorder_draft';
 
 export default function Reorder() {
-  const { products, locations, stockByLoc, boxByLoc, loading } = useProducts();
+  const { products, order, locations, stockByLoc, boxByLoc, loading } = useProducts();
   const [search, setSearch] = useState('');
   const [qty, setQty] = useState<Record<number, string>>(() => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}'); } catch { return {}; } });
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
@@ -50,12 +52,8 @@ export default function Reorder() {
   const low = useMemo(() => active.filter(p => (p.reorder_level ?? 0) > 0 && total(p) <= (p.reorder_level ?? 0)), [active, total]);
   const list = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return active.filter(p => !q || p.product_name.toLowerCase().includes(q)).sort((a, b) => {
-      const la = total(a) <= (a.reorder_level ?? 0) && (a.reorder_level ?? 0) > 0 ? 0 : 1;
-      const lb = total(b) <= (b.reorder_level ?? 0) && (b.reorder_level ?? 0) > 0 ? 0 : 1;
-      return la - lb || a.product_name.localeCompare(b.product_name);
-    });
-  }, [active, search, total]);
+    return active.filter(p => !q || p.product_name.toLowerCase().includes(q));
+  }, [active, search]);
 
   const selected = useMemo(() => active.filter(p => (parseInt(qty[p.product_id] || '0') || 0) > 0), [active, qty]);
   const setQ = (pid: number, v: string) => setQty(s => { const next = { ...s }; if (!v || parseInt(v) <= 0) delete next[pid]; else next[pid] = v; return next; });
@@ -79,7 +77,15 @@ export default function Reorder() {
     doc.setFontSize(10); doc.setFont('helvetica', 'bold');
     doc.text('Product', 14, y); doc.text('SKU', 120, y); doc.text('Order qty', 170, y, { align: 'right' });
     doc.setFont('helvetica', 'normal'); y += 4; doc.line(14, y, 196, y); y += 6;
+    // Group headings from the product list in use: a bold line before the first product of each group.
+    const runStart = new Map(sectionRuns(selected, order).map(r => [r.products[0].product_id, r]));
     for (const p of selected) {
+      const run = runStart.get(p.product_id);
+      if (run && (run.title || run.divider)) {
+        if (y + 7 > 280) { doc.addPage(); y = 20; }          // keep a heading with its first product
+        if (run.title) { doc.setFont('helvetica', 'bold'); doc.text(run.title, 14, y); doc.setFont('helvetica', 'normal'); y += 7; }
+        else { doc.line(14, y - 4, 196, y - 4); y += 2; }
+      }
       doc.text(String(nameFor(p)).slice(0, 54), 14, y);
       doc.text(String(p.stock_keeping_unit ?? '—'), 120, y);
       doc.text(String(qty[p.product_id]), 170, y, { align: 'right' });
@@ -131,7 +137,8 @@ export default function Reorder() {
         <table className="ops-table">
           <thead><tr><th>Product</th>{supplierId !== '' && <th>Supplier&rsquo;s name</th>}<th className="num">In stock</th><th className="num">Reorder at</th><th className="num">Order qty</th></tr></thead>
           <tbody>
-            {list.map(p => {
+            {sectionRuns(list, order).map(run => (
+              <Fragment key={run.key}><RunHead run={run} colSpan={supplierId !== '' ? 5 : 4} />{run.products.map(p => {
               const tot = total(p); const reorder = p.reorder_level ?? 0;
               const isLow = reorder > 0 && tot <= reorder;
               return (
@@ -143,7 +150,8 @@ export default function Reorder() {
                   <td className="num"><input type="number" min="0" value={qty[p.product_id] ?? ''} onChange={e => setQ(p.product_id, e.target.value)} onWheel={e => e.currentTarget.blur()} style={{ width: 80, border: '1px solid var(--line)', borderRadius: 7, padding: '5px 8px', textAlign: 'right', fontFamily: 'inherit' }} /></td>
                 </tr>
               );
-            })}
+            })}</Fragment>
+            ))}
           </tbody>
         </table>
       </div>

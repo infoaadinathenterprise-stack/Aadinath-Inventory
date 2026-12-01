@@ -12,6 +12,10 @@ have your Cloudflare or production-DB credentials. These steps are all you need.
 ---
 
 ## Step 1 — Apply the one DB migration (Supabase → SQL Editor → run)
+> **Product order lists (Stock → Arrange):** also run `supabase/34_product_lists.sql`
+> (additive, safe on live). Until it is run the app keeps showing products A–Z and
+> the Arrange tab says it is not set up.
+
 Everything else (choice-groups, purchase extras) needs **no** DB change — those
 columns already exist in production. Only the **depletable boxes** feature needs
 this. It is additive and safe on live data (477 boxes stay valid).

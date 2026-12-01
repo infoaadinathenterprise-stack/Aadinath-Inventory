@@ -4,12 +4,14 @@
 // list under a sticky toolbar), tick which columns to include (incl. separate
 // piece/pack/box barcode columns), make a count sheet, and save reusable named
 // templates (export_templates). Download or print.
-import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from 'react';
 import { jsPDF } from 'jspdf';
 import JsBarcode from 'jsbarcode';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { supabase } from '@/lib/supabase';
 import type { Product, UserRole } from '@/lib/types';
+import { sectionRuns } from '@/lib/productOrder';
+import RunHead from '../../_ui/RunHead';
 
 type ColKey = 'name' | 'sku' | 'bc_piece' | 'bc_pack' | 'bc_box' | 'buy' | 'sell' | 'supplier' | 'stock' | 'brand' | 'category' | 'reorder';
 const ALL_COLS: { key: ColKey; label: string; barcode?: boolean }[] = [
@@ -45,7 +47,7 @@ interface Template { id: number; name: string; config: TplConfig }
 interface TplConfig { cols: ColKey[]; count: boolean; stock: 'all' | 'in' | 'out' }
 
 export default function Export({ role }: { role: UserRole }) {
-  const { products, locations, stockByLoc, boxByLoc, loading } = useProducts();
+  const { products, order, locations, stockByLoc, boxByLoc, loading } = useProducts();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [stockF, setStockF] = useState<'all' | 'in' | 'out'>('all');
@@ -95,7 +97,7 @@ export default function Export({ role }: { role: UserRole }) {
       if (t != null && (!created || new Date(created).getTime() >= t)) return false;
       if (q) { const hay = [p.product_name, p.brand, p.model, p.stock_keeping_unit, p.type].filter(Boolean).join(' ').toLowerCase(); if (!hay.includes(q)) return false; }
       return true;
-    }).sort((a, b) => a.product_name.localeCompare(b.product_name));
+    });
   }, [active, category, stockF, from, to, search, totalPieces]);
 
   const toggleCol = (k: ColKey) => setCols(s => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
@@ -166,7 +168,20 @@ export default function Export({ role }: { role: UserRole }) {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
     };
     header();
+    // Group headings from the product list in use: a band before the first row of each group.
+    const headH = 7;
+    const runStart = new Map(sectionRuns(chosen, order).map(r => [r.products[0].product_id, r]));
     for (const p of chosen) {
+      const run = runStart.get(p.product_id);
+      if (run && (run.title || run.divider)) {
+        // Keep a heading with its first row: never leave it alone at the bottom of a page.
+        if (y + (run.title ? headH : 2) + rowH > pageH - M) { doc.addPage(); y = M; header(); }
+        if (run.title) {
+          doc.setFillColor(236, 239, 243); doc.rect(M, y, usable, headH, 'F');
+          doc.setFont('helvetica', 'bold'); doc.text(run.title, M + 1.5, y + 4.8); doc.setFont('helvetica', 'normal');
+          y += headH;
+        } else { doc.setDrawColor(110); doc.line(M, y + 1, pageW - M, y + 1); y += 2; }
+      }
       if (y + rowH > pageH - M) { doc.addPage(); y = M; header(); }
       let x = M;
       drawCols.forEach((c, i) => {
@@ -271,7 +286,8 @@ export default function Export({ role }: { role: UserRole }) {
       </div>
 
       <div className="ops-card" style={{ marginTop: 8 }}>
-        {list.length === 0 ? <div className="ops-empty">No products match.</div> : list.map(p => (
+        {list.length === 0 ? <div className="ops-empty">No products match.</div> : sectionRuns(list, order).map(run => (
+          <Fragment key={run.key}><RunHead run={run} />{run.products.map(p => (
           <label className="ops-row" key={p.product_id} style={{ cursor: 'pointer', background: sel.has(p.product_id) ? 'var(--teal-50)' : undefined }}>
             <input type="checkbox" checked={sel.has(p.product_id)} onChange={() => toggleSel(p.product_id)} style={{ marginRight: 10 }} />
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -279,6 +295,7 @@ export default function Export({ role }: { role: UserRole }) {
               <div className="mt">{[p.stock_keeping_unit, p.brand || p.type].filter(Boolean).join(' · ')} · {hierStr(totalPieces(p), p.pieces_per_box ?? 0, p.pcs_per_pack ?? 0)}</div>
             </div>
           </label>
+        ))}</Fragment>
         ))}
       </div>
       {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}

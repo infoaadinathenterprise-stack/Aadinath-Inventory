@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { useProductComponents } from '@/lib/hooks/useProductComponents';
 import { stockTxn, depleteBoxItem, reconcileBoxes, type StockOp } from '@/lib/stockActions';
@@ -10,6 +10,8 @@ import OpsScanner from './OpsScanner';
 import ChipFilter from '../../components/ChipFilter';
 import { productImageDataUrl } from '@/lib/productImage';
 import type { Product } from '@/lib/types';
+import { sectionRuns } from '@/lib/productOrder';
+import RunHead from '../../_ui/RunHead';
 import {
   type CartLine, type PosUnit, buildSellOps, buildSalePayload,
   defaultSellPrice, unitLabel, unitPieces, hasBulkUnit, hasPackUnit, maxForProduct,
@@ -19,7 +21,7 @@ import {
 const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 
 export default function Pos({ onLocationName }: { onLocationName?: (name: string) => void }) {
-  const { products, locations, stockByLoc, boxByLoc, loading, stale, refresh } = useProducts();
+  const { products, order, locations, stockByLoc, boxByLoc, loading, stale, refresh } = useProducts();
   const { map: componentMap } = useProductComponents();
   const [locationId, setLocationId] = useState(0);
   const [category, setCategory] = useState('All');
@@ -305,7 +307,8 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
           <ChipFilter items={categories.map(c => ({ v: c, label: c }))} value={category} onChange={setCategory} />
           {visible.length === 0 ? <div className="ops-empty">No products in stock at {locName}.</div> : (
             <div className="ops-pgrid">
-              {visible.map(p => {
+              {sectionRuns(visible, order).map(run => (
+                <Fragment key={run.key}><RunHead run={run} />{run.products.map(p => {
                 const ppb = p.pieces_per_box || 0;
                 const tot = (sm[p.product_id] || 0) + (bm[p.product_id] || 0) * ppb;
                 const low = tot <= (p.reorder_level ?? 0);
@@ -319,7 +322,8 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
                     <div className={`st${low ? ' low' : ''}`}>{stockAtLocLabel(p)}</div>
                   </button>
                 );
-              })}
+              })}</Fragment>
+              ))}
             </div>
           )}
         </div>
