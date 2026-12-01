@@ -9,8 +9,9 @@ import Audit from '../_views/stock/Audit';
 import Images from '../_views/stock/Images';
 import Labels from '../_views/stock/Labels';
 import Boxes from '../_views/stock/Boxes';
+import Export from '../_views/stock/Export';
 
-type Tab = 'catalogue' | 'boxes' | 'images' | 'labels' | 'history' | 'audit';
+type Tab = 'catalogue' | 'boxes' | 'images' | 'labels' | 'history' | 'audit' | 'export';
 
 export default function StockPage() {
   const [role, setRole] = useState<UserRole>('admin');
@@ -19,7 +20,7 @@ export default function StockPage() {
   useEffect(() => {
     setRole((localStorage.getItem(ROLE_KEY) as UserRole) || 'admin');
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (['catalogue', 'boxes', 'images', 'labels', 'history', 'audit'].includes(t ?? '')) setTab(t as Tab);
+    if (['catalogue', 'boxes', 'images', 'labels', 'history', 'audit', 'export'].includes(t ?? '')) setTab(t as Tab);
   }, []);
 
   const tabs: { id: Tab; label: string; admin?: boolean }[] = [
@@ -29,6 +30,7 @@ export default function StockPage() {
     { id: 'labels', label: 'Labels', admin: true },
     { id: 'history', label: 'History', admin: true },
     { id: 'audit', label: 'Audit' },
+    { id: 'export', label: 'Export', admin: true },
   ];
   const visible = tabs.filter(t => !t.admin || role === 'admin');
   const active = visible.find(t => t.id === tab)?.id ?? 'catalogue';
@@ -44,6 +46,7 @@ export default function StockPage() {
       {active === 'labels' && <Labels />}
       {active === 'history' && <History />}
       {active === 'audit' && <Audit />}
+      {active === 'export' && <Export role={role} />}
     </HubShell>
   );
 }

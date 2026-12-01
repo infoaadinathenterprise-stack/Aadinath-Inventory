@@ -276,3 +276,6 @@
   .labels-top{padding-top:8px}
   .labels-type-hint{display:none}
 }
+
+/* ---- Stock → Export: keep the toolbar/filters/select-all pinned while the list scrolls ---- */
+.export-top{position:sticky;top:60px;z-index:15;background:var(--bg);padding-top:10px;box-shadow:0 10px 10px -10px rgba(16,24,40,.15)}
