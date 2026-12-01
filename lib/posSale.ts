@@ -8,7 +8,7 @@ import type { StockOp, SalePayload } from '@/lib/stockActions';
 import { DEFAULT_COMPANY_ID } from '@/lib/types';
 import { localDay } from '@/lib/day';
 
-export type PosUnit = 'piece' | 'box';
+export type PosUnit = 'piece' | 'pack' | 'box';
 
 export interface CartLine {
   lineId: number;      // unique per cart row (lets the same product appear twice)
@@ -37,10 +37,20 @@ function deductDeltas(pcs: number, bx: number, qty: number, unit: PosUnit, ppb: 
 
 export function unitLabel(p: Product, u: PosUnit): string {
   if (u === 'box') return (p.display_unit?.trim()) || 'Box';
+  if (u === 'pack') return 'Pack';
   return (p.unit_of_measure?.trim()) || 'Piece';
 }
 
+// Pieces represented by one of `unit` for this product. Falls back to 1 when the
+// tier isn't defined, so an undefined unit degrades to a piece sale.
+export function unitPieces(p: Product, u: PosUnit): number {
+  if (u === 'box') return p.pieces_per_box || 1;
+  if (u === 'pack') return p.pcs_per_pack || 1;
+  return 1;
+}
+
 export function hasBulkUnit(p: Product): boolean { return (p.pieces_per_box ?? 0) > 0; }
+export function hasPackUnit(p: Product): boolean { return (p.pcs_per_pack ?? 0) > 0; }
 
 type Comp = { component_product_id: number; quantity: number; choice_group: string | null; price: number | null };
 
@@ -73,6 +83,12 @@ export function defaultSellPrice(p: Product, unit: PosUnit): number | null {
     if (p.selling_price != null && ppb > 0) return p.selling_price * ppb;
     return null;
   }
+  if (unit === 'pack') {
+    if (p.pack_selling_price != null) return p.pack_selling_price;
+    const n = p.pcs_per_pack ?? 0;
+    if (p.selling_price != null && n > 0) return p.selling_price * n;
+    return null;
+  }
   return p.selling_price ?? null;
 }
 
@@ -83,8 +99,10 @@ export function totalPieces(pid: number, ppb: number, locations: LocationInfo[],
 
 export function maxForProduct(p: Product, unit: PosUnit, locations: LocationInfo[], stockByLoc: StockByLoc, boxByLoc: StockByLoc): number {
   const ppb = p.pieces_per_box ?? 0;
+  const perPack = p.pcs_per_pack ?? 0;
   const pool = totalPieces(p.product_id, ppb, locations, stockByLoc, boxByLoc);
   if (unit === 'box' && ppb > 0) return Math.floor(pool / ppb);
+  if (unit === 'pack' && perPack > 0) return Math.floor(pool / perPack);
   return pool;
 }
 
@@ -106,7 +124,7 @@ export function buildSellOps(line: CartLine, ctx: Ctx, work: Map<string, { pcs: 
   const ops: StockOp[] = [];
   const ppb = p.pieces_per_box ?? 0;
   const isBox = unit === 'box' && ppb > 0;
-  const movPieces = isBox ? qty * ppb : qty;
+  const movPieces = qty * unitPieces(p, unit);
   const locName = locations.find(l => l.location_id === locationId)?.location_name ?? '';
 
   const at = (pid: number, lId: number) => work.get(`${pid}:${lId}`) ?? { pcs: stockByLoc[lId]?.[pid] ?? 0, bx: boxByLoc[lId]?.[pid] ?? 0 };
