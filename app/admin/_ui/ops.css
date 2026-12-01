@@ -268,3 +268,11 @@
   .ops-boxrow-prod{grid-column:1 / -1}
   .ops-boxrow-pcs{width:100%;height:38px}
 }
+
+/* ---- Labels page: keep Print + Label-type controls pinned while scrolling ---- */
+.labels-top{position:sticky;top:60px;z-index:15;background:var(--bg);padding:12px 0 10px;box-shadow:0 8px 10px -10px rgba(16,24,40,.18)}
+.labels-top .ops-pagehead{margin-bottom:10px}
+@media(max-width:640px){
+  .labels-top{padding-top:8px}
+  .labels-type-hint{display:none}
+}

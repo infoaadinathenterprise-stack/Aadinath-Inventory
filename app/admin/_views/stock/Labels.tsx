@@ -177,7 +177,8 @@ export default function Labels() {
 
   return (
     <>
-      <div className="ops-pagehead print-hide">
+      <div className="labels-top print-hide">
+      <div className="ops-pagehead">
         <div><h2 style={{ fontSize: 17 }}>Print labels</h2><p>{totalLabels} label{totalLabels === 1 ? '' : 's'} selected · barcode + name + price (A4 sheet)</p></div>
         <div style={{ display: 'flex', gap: 8 }}>
           {printedCount > 0 && <button className="ops-btn" onClick={clearPrinted} title="Reset the shared ✓ Printed marks">Clear printed ({printedCount})</button>}
@@ -186,15 +187,16 @@ export default function Labels() {
         </div>
       </div>
 
-      <div className="ops-card print-hide" style={{ marginBottom: 12, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+      <div className="ops-card" style={{ marginBottom: 0, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-2)' }}>Label type</span>
         {(['piece', 'pack', 'box'] as const).map(t => (
           <button key={t} className={`ops-btn${labelType === t ? ' primary' : ''}`} style={{ textTransform: 'capitalize' }} onClick={() => setLabelType(t)}>{t}</button>
         ))}
-        <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · a product without that size prints as a piece.</span>
+        <span className="labels-type-hint" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · a product without that size prints as a piece.</span>
+      </div>
       </div>
 
-      <div className="ops-card print-hide" style={{ marginBottom: 16, padding: 14 }}>
+      <div className="ops-card print-hide" style={{ margin: '16px 0', padding: 14 }}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
           <div className="ops-field" style={{ margin: 0 }}><label>🖨️ WiFi printer · label size</label>
             <select value={preset} onChange={e => setPreset(e.target.value)}>{LABEL_PRESETS.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}</select></div>
