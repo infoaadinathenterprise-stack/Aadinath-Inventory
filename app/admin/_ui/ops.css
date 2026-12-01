@@ -259,3 +259,12 @@
 .ops-toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);z-index:60;
   background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:92vw}
 .ops-toast.err{background:var(--red)} .ops-toast.ok{background:var(--teal)}
+
+/* ---- Create-a-box product row (Stock -> Box): stacks on a phone ---- */
+.ops-boxrow{display:grid;grid-template-columns:1fr 86px 28px;gap:7px;margin-bottom:7px;align-items:center}
+.ops-boxrow>*{min-width:0}
+@media(max-width:560px){
+  .ops-boxrow{grid-template-columns:1fr auto;row-gap:6px}
+  .ops-boxrow-prod{grid-column:1 / -1}
+  .ops-boxrow-pcs{width:100%;height:38px}
+}

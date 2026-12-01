@@ -113,13 +113,13 @@ export default function Boxes() {
           <div className="ops-field"><label>Location</label><select value={locId} onChange={e => setLocId(Number(e.target.value))}>{locations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}</select></div>
           <label className="ops-lbl">What&rsquo;s in the box <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(add each product and how many pieces)</span></label>
           {rows.map(r => (
-            <div key={r.key} style={{ display: 'grid', gridTemplateColumns: '1fr 86px 28px', gap: 7, marginBottom: 7, alignItems: 'center' }}>
-              <select value={r.productId} onChange={e => setRow(r.key, { productId: e.target.value === '' ? '' : Number(e.target.value) })}
+            <div key={r.key} className="ops-boxrow">
+              <select className="ops-boxrow-prod" value={r.productId} onChange={e => setRow(r.key, { productId: e.target.value === '' ? '' : Number(e.target.value) })}
                 style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', fontFamily: 'inherit', fontSize: 13, background: 'var(--surface-2)' }}>
                 <option value="">Select product…</option>
                 {products.filter(p => p.active_status !== false).map(p => <option key={p.product_id} value={p.product_id}>{p.product_name}</option>)}
               </select>
-              <input type="number" min="1" value={r.pcs} onChange={e => setRow(r.key, { pcs: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder="pcs" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', fontFamily: 'inherit', textAlign: 'center' }} />
+              <input className="ops-boxrow-pcs" type="number" min="1" value={r.pcs} onChange={e => setRow(r.key, { pcs: e.target.value })} onWheel={e => e.currentTarget.blur()} placeholder="pcs" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', fontFamily: 'inherit', textAlign: 'center' }} />
               <button className="cx" onClick={() => rmRow(r.key)} aria-label="Remove">×</button>
             </div>
           ))}
