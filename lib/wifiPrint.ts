@@ -48,8 +48,11 @@ function fitNameLines(ctx: CanvasRenderingContext2D, name: string, maxWidth: num
   return { lines: [fitText(ctx, best.line1, maxWidth), fitText(ctx, best.line2, maxWidth)], fontPx: minFontPx };
 }
 
-// Render one product label (SKU DataMatrix + name) to a 1-bit raster.
-export async function renderLabelBitmap(product: Product, widthMm: number, heightMm: number): Promise<LabelBitmap> {
+// Render one product label (barcode DataMatrix + name) to a 1-bit raster.
+// `barcodeValue` is what the DataMatrix encodes and prints (defaults to the SKU);
+// pack/box labels pass "PK:<SKU>"/"BOX:<SKU>" so the scan resolves to that unit.
+export async function renderLabelBitmap(product: Product, widthMm: number, heightMm: number, barcodeValue?: string): Promise<LabelBitmap> {
+  const code = (barcodeValue ?? product.stock_keeping_unit) || null;
   const bytesPerRow = Math.ceil(Math.round((widthMm / 25.4) * STICKER_DPI) / 8);
   const widthPx = bytesPerRow * 8;
   const heightPx = Math.round((heightMm / 25.4) * STICKER_DPI);
@@ -71,8 +74,8 @@ export async function renderLabelBitmap(product: Product, widthMm: number, heigh
   }
 
   let y = Math.round(heightPx * 0.04);
-  if (product.stock_keeping_unit) {
-    const sku = product.stock_keeping_unit;
+  if (code) {
+    const sku = code;
     try {
       const bwip = (await import('bwip-js/browser')).default;
       const maxDim = Math.round(heightPx * 0.5);
@@ -119,10 +122,10 @@ export async function renderLabelBitmap(product: Product, widthMm: number, heigh
 }
 
 // Build print jobs for selected products at the chosen label size.
-export async function buildLabelJobs(items: { product: Product; copies: number }[], widthMm: number, heightMm: number): Promise<LabelJob[]> {
+export async function buildLabelJobs(items: { product: Product; copies: number; barcodeValue?: string }[], widthMm: number, heightMm: number): Promise<LabelJob[]> {
   const jobs: LabelJob[] = [];
-  for (const { product, copies } of items) {
-    const bm = await renderLabelBitmap(product, widthMm, heightMm);
+  for (const { product, copies, barcodeValue } of items) {
+    const bm = await renderLabelBitmap(product, widthMm, heightMm, barcodeValue);
     jobs.push({ ...bm, widthMm, heightMm, copies: Math.max(1, copies) });
   }
   return jobs;

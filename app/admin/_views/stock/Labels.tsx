@@ -5,6 +5,7 @@ import JsBarcode from 'jsbarcode';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { supabase } from '@/lib/supabase';
 import { USER_KEY, type Product } from '@/lib/types';
+import { defaultSellPrice, hasPackUnit, hasBulkUnit } from '@/lib/posSale';
 import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings, savePrinterSettings } from '@/lib/wifiPrint';
 
 function Barcode({ value }: { value: string }) {
@@ -29,6 +30,9 @@ export default function Labels() {
   const { products, loading, stockByLoc, boxByLoc } = useProducts();
   const [search, setSearch] = useState('');
   const [sel, setSel] = useState<Record<number, number>>({});
+  // Which label to print: a plain piece (SKU), a pack (PK:<SKU>) or a box
+  // (BOX:<SKU>). Products without that tier fall back to a piece label.
+  const [labelType, setLabelType] = useState<'piece' | 'pack' | 'box'>('piece');
   // WiFi printing
   const [preset, setPreset] = useState<string>('40x30');
   const [printerIp, setPrinterIp] = useState('');
@@ -108,6 +112,15 @@ export default function Labels() {
 
   function setCopies(pid: number, n: number) { setSel(s => { const next = { ...s }; if (n <= 0) delete next[pid]; else next[pid] = n; return next; }); }
 
+  // Barcode value + price for a product's label at the selected type. A product
+  // without the chosen tier (or without a SKU) falls back to a plain piece label.
+  const labelFor = useCallback((p: Product): { value: string; price: number | null } => {
+    const sku = (p.stock_keeping_unit ?? '').trim();
+    if (sku && labelType === 'pack' && hasPackUnit(p)) return { value: `PK:${sku}`, price: defaultSellPrice(p, 'pack') };
+    if (sku && labelType === 'box' && hasBulkUnit(p)) return { value: `BOX:${sku}`, price: defaultSellPrice(p, 'box') };
+    return { value: sku, price: p.selling_price ?? null };
+  }, [labelType]);
+
   // Stock split for a product, summed across all locations. quantity = loose
   // pieces, box_quantity = whole boxes; total = loose + boxes × pieces_per_box.
   const stockOf = useCallback((pid: number, piecesPerBox: number | null) => {
@@ -130,8 +143,8 @@ export default function Labels() {
   }
 
   const runWifi = useCallback(async (ids: number[]) => {
-    const items = ids.map(id => ({ product: active.find(p => p.product_id === id), copies: sel[id] }))
-      .filter((x): x is { product: Product; copies: number } => !!x.product);
+    const items = ids.map(id => { const product = active.find(p => p.product_id === id); return { product, copies: sel[id], barcodeValue: product ? labelFor(product).value : undefined }; })
+      .filter((x): x is { product: Product; copies: number; barcodeValue: string } => !!x.product);
     if (items.length === 0) return;
     const pr = LABEL_PRESETS.find(p => p.key === preset) ?? LABEL_PRESETS[0];
     setSending(true); setWifiMsg(null);
@@ -152,7 +165,7 @@ export default function Labels() {
       else setWifiMsg({ text: 'Queued — the printer PC has not reported back yet. Check the relay.', ok: false });
     } catch (e) { setWifiMsg({ text: e instanceof Error ? e.message : 'Could not send to printer', ok: false }); }
     finally { setSending(false); }
-  }, [sel, active, preset, printerIp, printerPort, markPrinted]);
+  }, [sel, active, preset, printerIp, printerPort, markPrinted, labelFor]);
 
   function sendWifi() {
     const ids = Object.keys(sel).map(Number);
@@ -171,6 +184,14 @@ export default function Labels() {
           {totalLabels > 0 && <button className="ops-btn" onClick={() => setSel({})}>Clear selection</button>}
           <button className="ops-btn primary" disabled={totalLabels === 0} onClick={printSheet}>Print {totalLabels || ''}</button>
         </div>
+      </div>
+
+      <div className="ops-card print-hide" style={{ marginBottom: 12, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-2)' }}>Label type</span>
+        {(['piece', 'pack', 'box'] as const).map(t => (
+          <button key={t} className={`ops-btn${labelType === t ? ' primary' : ''}`} style={{ textTransform: 'capitalize' }} onClick={() => setLabelType(t)}>{t}</button>
+        ))}
+        <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · a product without that size prints as a piece.</span>
       </div>
 
       <div className="ops-card print-hide" style={{ marginBottom: 16, padding: 14 }}>
@@ -206,12 +227,15 @@ export default function Labels() {
                     <td className="num">
                       {(() => {
                         const s = stockOf(p.product_id, p.pieces_per_box);
+                        const perPack = p.pcs_per_pack || 0;
+                        const packs = perPack > 0 ? Math.floor(s.loose / perPack) : 0;
                         const fill: CSSProperties = { background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--teal)', font: 'inherit' };
                         return (
                           <div style={{ fontSize: 12, lineHeight: 1.45, textAlign: 'right' }}>
                             <button style={{ ...fill, fontWeight: 700 }} title="Set copies to every piece in stock" onClick={() => setCopies(p.product_id, s.total)}>{s.total} pcs</button>
                             <div style={{ color: 'var(--ink-3)', fontSize: 11 }}>
                               <button style={fill} title="Set copies to the loose pieces" onClick={() => setCopies(p.product_id, s.loose)}>{s.loose} loose</button>
+                              {perPack > 0 && packs > 0 && <> · <button style={fill} title="Set copies to the number of packs" onClick={() => setCopies(p.product_id, packs)}>{packs} pack{packs === 1 ? '' : 's'}</button><span style={{ color: 'var(--ink-3)' }}> ×{perPack}</span></>}
                               {s.boxes > 0 && <> · <button style={fill} title="Set copies to the number of boxes" onClick={() => setCopies(p.product_id, s.boxes)}>{s.boxes} box{s.boxes === 1 ? '' : 'es'}</button><span style={{ color: 'var(--ink-3)' }}> ×{s.perBox}</span></>}
                             </div>
                           </div>
@@ -237,13 +261,16 @@ export default function Labels() {
         <div className="print-only">
           {pages.map((page, pi) => (
             <div className="label-page" key={pi}>
-              {page.map((p, i) => (
-                <div className="label" key={i}>
-                  {p.stock_keeping_unit ? <Barcode value={p.stock_keeping_unit} /> : <span className="label-nosku">NO SKU</span>}
-                  <span className="label-name">{p.product_name}</span>
-                  {p.selling_price != null && <span className="label-price">{fmtKsh(p.selling_price)}</span>}
-                </div>
-              ))}
+              {page.map((p, i) => {
+                const lf = labelFor(p);
+                return (
+                  <div className="label" key={i}>
+                    {lf.value ? <Barcode value={lf.value} /> : <span className="label-nosku">NO SKU</span>}
+                    <span className="label-name">{p.product_name}</span>
+                    {lf.price != null && <span className="label-price">{fmtKsh(lf.price)}</span>}
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>
