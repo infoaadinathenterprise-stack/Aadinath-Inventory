@@ -32,6 +32,9 @@ export default function ProductForm({
   const [buy, setBuy] = useState(editing?.buying_price != null ? String(editing.buying_price) : '');
   const [sell, setSell] = useState(editing?.selling_price != null ? String(editing.selling_price) : '');
   const [boxPrice, setBoxPrice] = useState(editing?.box_selling_price != null ? String(editing.box_selling_price) : '');
+  const [pcsPerPack, setPcsPerPack] = useState(editing?.pcs_per_pack != null ? String(editing.pcs_per_pack) : '');
+  const [packsPerBox, setPacksPerBox] = useState(editing?.packs_per_box != null ? String(editing.packs_per_box) : '');
+  const [packPrice, setPackPrice] = useState(editing?.pack_selling_price != null ? String(editing.pack_selling_price) : '');
   const [reorder, setReorder] = useState(String(editing?.reorder_level ?? 0));
   const [image, setImage] = useState<string | null>(editing?.image_url ?? null);
   const [locStock, setLocStock] = useState<Record<number, string>>(() => Object.fromEntries(locations.map(l => [l.location_id, '0'])));
@@ -40,6 +43,9 @@ export default function ProductForm({
   const fileRef = useRef<HTMLInputElement>(null);
 
   const isBox = unitType === 'box';
+  // When both pack figures are set, one box = pcs/pack × packs/box pieces, and
+  // that product becomes pieces_per_box (overriding the manual field above).
+  const packPpb = (parseInt(pcsPerPack) || 0) * (parseInt(packsPerBox) || 0);
   const acTypes = Array.from(new Set(products.map(p => p.type).filter(Boolean))).sort() as string[];
   const acBrands = Array.from(new Set(products.map(p => p.brand).filter(Boolean))).sort() as string[];
   const dup = !editing && name.trim() && products.find(p => p.product_name.trim().toLowerCase() === name.trim().toLowerCase());
@@ -71,7 +77,10 @@ export default function ProductForm({
     const payload: Record<string, unknown> = {
       product_name: name.trim(), type: type.trim() || null, brand: brand.trim() || null, model: model.trim() || null,
       unit_of_measure: uom.trim() || 'Piece', unit_type: unitType,
-      pieces_per_box: isBox ? (parseInt(ppb) || 1) : null,
+      pieces_per_box: isBox ? (packPpb > 0 ? packPpb : (parseInt(ppb) || 1)) : null,
+      pcs_per_pack: isBox && pcsPerPack.trim() ? (parseInt(pcsPerPack) || null) : null,
+      packs_per_box: isBox && packsPerBox.trim() ? (parseInt(packsPerBox) || null) : null,
+      pack_selling_price: isBox && packPrice.trim() ? (parseFloat(packPrice) || null) : null,
       buying_price: buy.trim() ? (parseFloat(buy) || null) : null,
       selling_price: sell.trim() ? (parseFloat(sell) || null) : null,
       box_selling_price: isBox && boxPrice.trim() ? (parseFloat(boxPrice) || null) : null,
@@ -143,10 +152,21 @@ export default function ProductForm({
             <div className="ops-field"><label>Unit type</label><select value={unitType} onChange={e => setUnitType(e.target.value as 'piece' | 'box')}><option value="piece">Piece</option><option value="box">Box (multiple pieces)</option></select></div>
           </div>
           {isBox && (
-            <div className="ops-grid-2">
-              <div className="ops-field"><label>Pieces per box</label><input type="number" min="1" value={ppb} onChange={e => setPpb(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
-              <div className="ops-field"><label>Box price (Ksh)</label><input type="number" min="0" value={boxPrice} onChange={e => setBoxPrice(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
-            </div>
+            <>
+              <div className="ops-grid-2">
+                <div className="ops-field"><label>Pieces per box{packPpb > 0 ? ' (auto)' : ''}</label><input type="number" min="1" value={packPpb > 0 ? String(packPpb) : ppb} onChange={e => setPpb(e.target.value)} onWheel={e => e.currentTarget.blur()} disabled={packPpb > 0} title={packPpb > 0 ? 'Set from pcs/pack × packs/box below' : undefined} /></div>
+                <div className="ops-field"><label>Box price (Ksh)</label><input type="number" min="0" value={boxPrice} onChange={e => setBoxPrice(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
+              </div>
+              <label className="ops-lbl" style={{ marginTop: 2 }}>Pack <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(optional — a pack is a smaller labelled unit inside the box)</span></label>
+              <div className="ops-grid-2">
+                <div className="ops-field"><label>Pieces per pack</label><input type="number" min="1" value={pcsPerPack} onChange={e => setPcsPerPack(e.target.value)} onWheel={e => e.currentTarget.blur()} placeholder="e.g. 2" /></div>
+                <div className="ops-field"><label>Packs per box</label><input type="number" min="1" value={packsPerBox} onChange={e => setPacksPerBox(e.target.value)} onWheel={e => e.currentTarget.blur()} placeholder="e.g. 400" /></div>
+              </div>
+              <div className="ops-grid-2">
+                <div className="ops-field"><label>Pack price (Ksh)</label><input type="number" min="0" value={packPrice} onChange={e => setPackPrice(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
+                <div className="ops-field" style={{ justifyContent: 'flex-end' }}>{packPpb > 0 && <span style={{ fontSize: 12.5, color: 'var(--ink-2)', paddingBottom: 9 }}>= {packPpb} pcs per box</span>}</div>
+              </div>
+            </>
           )}
           <div className="ops-grid-2">
             <div className="ops-field"><label>Buying price (Ksh)</label><input type="number" min="0" value={buy} onChange={e => setBuy(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
