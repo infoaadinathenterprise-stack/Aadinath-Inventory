@@ -49,6 +49,7 @@ export default function Purchases() {
   const [shareEdits, setShareEdits] = useState<Record<number, string>>({});
   const [savingShares, setSavingShares] = useState(false);
   const [billPhotoUrl, setBillPhotoUrl] = useState<string | null>(null);
+  const [editId, setEditId] = useState<number | null>(null); // purchase being edited (null = new)
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const tt = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -131,7 +132,64 @@ export default function Purchases() {
   function setLine(key: number, patch: Partial<Line>) { setLines(ls => ls.map(l => l.key === key ? { ...l, ...patch } : l)); }
   function addLine() { setLines(ls => [...ls, { key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
   function rmLine(key: number) { setLines(ls => ls.length === 1 ? ls : ls.filter(l => l.key !== key)); }
-  function resetForm() { setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFile(null); setBillSel(''); setBillTotal(''); setTransBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
+  function resetForm() { setEditId(null); setSupplierId(''); setTransporterId(''); setDeliveryCharge(''); setVatIncl(true); setBillFile(null); setBillSel(''); setBillTotal(''); setTransBillFile(null); setDate(todayISO()); setLines([{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
+
+  // Open the record form pre-filled from an existing purchase (edit mode). The
+  // shared-bill transport share stays editable in the bill view, not here.
+  function startEdit(pid: number) {
+    const row = purchases.find(p => p.purchase_id === pid);
+    const its = itemsByPurchase[pid] ?? [];
+    if (!row) return;
+    setEditId(pid);
+    setSupplierId(row.supplier_id ?? '');
+    setDate(row.purchase_date ?? todayISO());
+    setLocId(its[0]?.location_id ?? locId);
+    setTransporterId(row.transporter_id ?? '');
+    setBillSel(row.transporter_bill_id ?? '');
+    setBillTotal(''); setTransBillFile(null); setBillFile(null);
+    setDeliveryCharge(row.transporter_bill_id == null && row.delivery_charge != null ? String(row.delivery_charge) : '');
+    setVatIncl(its[0]?.tax_inclusive ?? true);
+    setLines(its.length ? its.map(it => ({ key: nextKey.current++, productId: it.product_id, qty: String(it.quantity), price: it.unit_price != null ? String(it.unit_price) : '', disc: it.discount_pct != null ? String(it.discount_pct) : '' })) : [{ key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]);
+    setDetail(null); setConfirmDel(false); setOpen(true);
+  }
+
+  // Save edits to an existing purchase: re-apply the stock DIFFERENCE (new − old)
+  // atomically (rejected if it would drive stock negative), then replace its items
+  // and fields. The shared-bill link and its share are left untouched.
+  async function saveEdit() {
+    if (editId == null) return;
+    const items = lines.filter(l => l.productId !== '' && (parseInt(l.qty) || 0) > 0);
+    if (items.length === 0) { show('Add at least one item', false); return; }
+    setSaving(true);
+    try {
+      const oldItems = itemsByPurchase[editId] ?? [];
+      const piecesOf = (productId: number, qty: number) => { const prod = products.find(p => p.product_id === productId); const ppb = prod?.pieces_per_box ?? 0; return (prod?.unit_type === 'box' && ppb > 0) ? qty * ppb : qty; };
+      const delta = new Map<string, { product_id: number; location_id: number; pieces: number }>();
+      const bump = (productId: number, locationId: number, pieces: number) => { const k = `${productId}:${locationId}`; const cur = delta.get(k) ?? { product_id: productId, location_id: locationId, pieces: 0 }; cur.pieces += pieces; delta.set(k, cur); };
+      for (const it of oldItems) bump(it.product_id, it.location_id ?? locId, -piecesOf(it.product_id, it.quantity));
+      for (const l of items) bump(Number(l.productId), locId, piecesOf(Number(l.productId), parseInt(l.qty) || 0));
+      const ops: StockOp[] = [];
+      for (const d of delta.values()) {
+        if (d.pieces === 0) continue;
+        ops.push({ product_id: d.product_id, location_id: d.location_id, company_id: DEFAULT_COMPANY_ID, dq: d.pieces, db: 0, mov_type: d.pieces >= 0 ? 'PURCHASE_IN' : 'ADJUSTMENT_OUT', mov_qty: Math.abs(d.pieces), mov_from: d.pieces >= 0 ? null : d.location_id, mov_to: d.pieces >= 0 ? d.location_id : null, reason: `Edited purchase #${editId}` });
+      }
+      if (ops.length) await stockTxn(ops); // atomic; throws before any item change if stock would go negative
+
+      await supabase.from('purchase_items').delete().eq('purchase_id', editId);
+      await supabase.from('purchase_items').insert(items.map(l => ({ purchase_id: editId, product_id: Number(l.productId), quantity: parseInt(l.qty) || 0, unit_price: parseFloat(l.price) || null, total_price: lineNet(l), location_id: locId, discount_pct: parseFloat(l.disc) || null, tax_inclusive: vatIncl })));
+
+      const curBill = purchases.find(p => p.purchase_id === editId)?.transporter_bill_id ?? null;
+      const upd: Record<string, unknown> = { supplier_id: supplierId === '' ? null : supplierId, purchase_date: date, total_amount: total };
+      if (curBill == null) { upd.transporter_id = transporterId === '' ? null : transporterId; upd.delivery_charge = delivery || null; }
+      await supabase.from('purchases').update(upd).eq('purchase_id', editId);
+      for (const l of items) if (l.price) await supabase.from('products').update({ buying_price: parseFloat(l.price) }).eq('product_id', Number(l.productId));
+      if (billFile) { try { const path = await uploadReceipt(editId, billFile); await supabase.from('purchases').update({ bill_image_url: path }).eq('purchase_id', editId); } catch { /* photo optional */ } }
+
+      show(`Purchase #${editId} updated`, true);
+      setOpen(false); resetForm(); load(); refresh();
+    } catch (e) { show(e instanceof Error ? e.message : 'Could not update — stock may go negative', false); setSaving(false); }
+    finally { setSaving(false); }
+  }
 
   async function save() {
     const items = lines.filter(l => l.productId !== '' && (parseInt(l.qty) || 0) > 0);
@@ -324,9 +382,9 @@ export default function Purchases() {
 
       {/* Record purchase modal */}
       {open && (
-        <div className="ops-overlay" onClick={() => setOpen(false)}>
+        <div className="ops-overlay" onClick={() => { setOpen(false); setEditId(null); }}>
           <div className="ops-modal" onClick={e => e.stopPropagation()}>
-            <div className="mh"><h3>Record purchase</h3><button className="x" onClick={() => setOpen(false)}>×</button></div>
+            <div className="mh"><h3>{editId != null ? `Edit purchase #${editId}` : 'Record purchase'}</h3><button className="x" onClick={() => { setOpen(false); setEditId(null); }}>×</button></div>
             <div className="mb">
               <div className="ops-grid-2">
                 <div className="ops-field"><label>Supplier</label><select value={supplierId} onChange={e => setSupplierId(e.target.value === '' ? '' : Number(e.target.value))}><option value="">— none —</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
@@ -337,7 +395,7 @@ export default function Purchases() {
                 <div className="ops-field"><label>Transporter</label><select value={transporterId} onChange={e => { setTransporterId(e.target.value === '' ? '' : Number(e.target.value)); setBillSel(''); }}><option value="">— none —</option>{transporters.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div>
                 {billSel === '' && <div className="ops-field"><label>Delivery charge</label><input type="number" min="0" value={deliveryCharge} onChange={e => setDeliveryCharge(e.target.value)} onWheel={e => e.currentTarget.blur()} placeholder="0" /></div>}
               </div>
-              {transporterId !== '' && (
+              {editId == null && transporterId !== '' && (
                 <div className="ops-field"><label>Transporter bill <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(share one bill across several purchases)</span></label>
                   <select value={String(billSel)} onChange={e => setBillSel(e.target.value === '' ? '' : e.target.value === 'new' ? 'new' : Number(e.target.value))}>
                     <option value="">One-off — this delivery only</option>
@@ -346,13 +404,13 @@ export default function Purchases() {
                   </select>
                 </div>
               )}
-              {billSel === 'new' && (
+              {editId == null && billSel === 'new' && (
                 <div className="ops-grid-2">
                   <div className="ops-field"><label>Bill total (Ksh)</label><input type="number" min="0" value={billTotal} onChange={e => setBillTotal(e.target.value)} onWheel={e => e.currentTarget.blur()} placeholder="e.g. 10000" /></div>
                   <div className="ops-field"><label>Transporter bill photo {transBillFile && <span style={{ color: 'var(--teal)' }}>· {transBillFile.name}</span>}</label><input type="file" accept="image/*" onChange={e => setTransBillFile(e.target.files?.[0] ?? null)} style={{ fontSize: 13 }} /></div>
                 </div>
               )}
-              {typeof billSel === 'number' && (() => { const b = billById(billSel); const n = countOnBill(billSel) + 1; const share = b?.total_charge ? Math.round(b.total_charge / n) : 0; return (
+              {editId == null && typeof billSel === 'number' && (() => { const b = billById(billSel); const n = countOnBill(billSel) + 1; const share = b?.total_charge ? Math.round(b.total_charge / n) : 0; return (
                 <div style={{ fontSize: 12, color: 'var(--ink-2)', margin: '-2px 0 8px' }}>Joins bill #{billSel} ({fmtKsh(b?.total_charge)}). Shares re-even to ≈ {fmtKsh(share)} each across {n} order{n === 1 ? '' : 's'}; fine-tune later in Transporter bills.</div>
               ); })()}
               <label className="ops-lbl">Items <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(qty · unit price · discount %)</span></label>
@@ -391,8 +449,8 @@ export default function Purchases() {
               </div>
             </div>
             <div className="mf">
-              <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setOpen(false)}>Cancel</button>
-              <button className="ops-btn primary" style={{ flex: 1, justifyContent: 'center' }} disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Record & add to stock'}</button>
+              <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { setOpen(false); setEditId(null); }}>Cancel</button>
+              <button className="ops-btn primary" style={{ flex: 1, justifyContent: 'center' }} disabled={saving} onClick={editId != null ? saveEdit : save}>{saving ? 'Saving…' : editId != null ? 'Update & adjust stock' : 'Record & add to stock'}</button>
             </div>
           </div>
         </div>
@@ -439,7 +497,10 @@ export default function Purchases() {
             </div>
             <div className="mf">
               {!confirmDel ? (
-                <button className="ops-btn danger" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setConfirmDel(true)}>Delete purchase</button>
+                <>
+                  <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => startEdit(detailRow.purchase_id)}>Edit</button>
+                  <button className="ops-btn danger" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setConfirmDel(true)}>Delete</button>
+                </>
               ) : (
                 <>
                   <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} disabled={busy} onClick={() => setConfirmDel(false)}>Cancel</button>
