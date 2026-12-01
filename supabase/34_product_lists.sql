@@ -62,6 +62,7 @@ as $$
      set is_active = (p_id is not null and id = p_id)
    where is_active or id = p_id;
 $$;
+grant execute on function public.set_active_product_list(bigint) to authenticated;
 
 -- To undo:
 --   drop function if exists public.set_active_product_list(bigint);

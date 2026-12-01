@@ -23,7 +23,7 @@ type Modal =
 // "in use" is the order Sell, Stock, Buy and the PDFs follow. The arrangement
 // being edited is kept as a draft on this device until Save.
 export default function Arrange() {
-  const { products, loading, stale } = useProducts();
+  const { products, loading, stale, error } = useProducts();
   const active = useMemo(() => products.filter(p => p.active_status !== false), [products]);
 
   const [lists, setLists] = useState<ProductList[] | null>(null);
@@ -109,7 +109,9 @@ export default function Arrange() {
 
   const save = (overwrite: boolean) => act(async () => {
     if (!current) return;
-    if (stale || loading) { show('Loading the latest products — try again in a moment', false); return; }
+    // Saving drops ids that match no active product, so it must not run on a
+    // stale, failed or empty product load — that would empty the list.
+    if (stale || loading || error || active.length === 0) { show('Products are not loaded yet — try again in a moment', false); return; }
     const latest = await fetchUpdatedAt(current.id);
     if (latest === null) {                                  // deleted on another device
       clearDraft(current.id);
