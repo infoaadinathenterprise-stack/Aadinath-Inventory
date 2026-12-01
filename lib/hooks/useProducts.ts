@@ -7,9 +7,12 @@ import type { Product, StockByLoc, LocationInfo, Company, StockByCompany } from 
 import { DEFAULT_COMPANY_ID } from '@/lib/types';
 import { isOrderOnly } from '@/lib/orderOnly';
 import { readPageCache, writePageCache } from '@/lib/pageCache';
+import { applyOrder, sanitizeItems, type ListItem, type ProductOrder } from '@/lib/productOrder';
 
 interface ProductsData {
-  products:    Product[];
+  products:    Product[];               // in display order: the list in use (Stock → Arrange), else A–Z
+  order:       ProductOrder | null;     // which section each product is in, for group headings; null = no list in use
+  listName:    string | null;           // name of the list in use
   locations:   LocationInfo[];          // all active locations from DB
   companies:   Company[];               // the one company: Jay Aadinath Enterprises Ltd
   stockByLoc:  StockByLoc;              // location_id → product_id → pieces (ALL companies combined)
@@ -33,6 +36,9 @@ interface RawProducts {
   stock: StockRow[];
   locs:  LocationInfo[];
   comps: Company[];
+  // The product list in use (Stock → Arrange). Missing in copies cached
+  // before this existed, and null when no list is in use — both mean A–Z.
+  list?: { name: string; items: ListItem[] } | null;
 }
 
 const CACHE_KEY = 'products';
@@ -41,6 +47,8 @@ const CACHE_KEY = 'products';
 // Order page (see lib/orderOnly.ts). Every other page leaves them out.
 export function useProducts({ includeOrderOnly = false }: { includeOrderOnly?: boolean } = {}): ProductsData {
   const [products,   setProducts]   = useState<Product[]>([]);
+  const [order,      setOrder]      = useState<ProductOrder | null>(null);
+  const [listName,   setListName]   = useState<string | null>(null);
   const [locations,  setLocations]  = useState<LocationInfo[]>([]);
   const [companies,  setCompanies]  = useState<Company[]>([]);
   const [stockByLoc, setStockByLoc] = useState<StockByLoc>({});
@@ -61,7 +69,7 @@ export function useProducts({ includeOrderOnly = false }: { includeOrderOnly?: b
     let cancelled = false;
     setError(null);
 
-    function apply({ prods, stock, locs, comps }: RawProducts) {
+    function apply({ prods, stock, locs, comps, list }: RawProducts) {
       // Combined maps (all companies summed) + per-company maps.
       const sbl: StockByLoc = {};
       const bbl: StockByLoc = {};
@@ -101,7 +109,11 @@ export function useProducts({ includeOrderOnly = false }: { includeOrderOnly?: b
 
       const totalStock = (p: Product) => Object.keys(sbl).reduce((s, lid) =>
         s + (sbl[+lid][p.product_id] ?? 0) + (bbl[+lid][p.product_id] ?? 0) * (p.pieces_per_box || 1), 0);
-      setProducts(includeOrderOnly ? prods : prods.filter(p => !isOrderOnly(p, totalStock(p))));
+      const shown = includeOrderOnly ? prods : prods.filter(p => !isOrderOnly(p, totalStock(p)));
+      const ordered = applyOrder(shown, list?.items);
+      setProducts(ordered.products);
+      setOrder(ordered.order);
+      setListName(list ? list.name : null);
       setLocations(locationList);
       setCompanies(companyList);
       setStockByLoc(sbl);
@@ -118,12 +130,15 @@ export function useProducts({ includeOrderOnly = false }: { includeOrderOnly?: b
     }
 
     async function load() {
-      const [{ data: prods, error: pErr }, { data: stock, error: sErr }, { data: locs }, { data: comps }] =
+      const [{ data: prods, error: pErr }, { data: stock, error: sErr }, { data: locs }, { data: comps }, { data: lists }] =
         await Promise.all([
           supabase.from('products').select('*').eq('active_status', true).order('product_name'),
           supabase.from('stock_by_location').select('product_id, quantity, box_quantity, location_id, company_id'),
           supabase.from('locations').select('location_id, location_name, active_status').eq('active_status', true).order('location_id'),
           supabase.from('companies').select('company_id, company_name, active_status').order('company_id'),
+          // The list in use. Its error is deliberately ignored: a missing table
+          // (migration not run yet) or a blocked read just means plain A–Z.
+          supabase.from('product_lists').select('name, items').eq('is_active', true).order('id').limit(1),
         ]);
 
       if (cancelled) return;
@@ -142,6 +157,7 @@ export function useProducts({ includeOrderOnly = false }: { includeOrderOnly?: b
         stock: (stock ?? []) as StockRow[],
         locs:  (locs ?? []) as LocationInfo[],
         comps: (comps ?? []) as Company[],
+        list:  lists?.[0] ? { name: String(lists[0].name), items: sanitizeItems(lists[0].items) } : null,
       };
       apply(raw);
       writePageCache(CACHE_KEY, raw);
@@ -156,5 +172,5 @@ export function useProducts({ includeOrderOnly = false }: { includeOrderOnly?: b
 
   const refresh = useCallback(() => setTick(t => t + 1), []);
 
-  return { products, locations, companies, stockByLoc, boxByLoc, stockByCompany, boxByCompany, loading, stale, error, refresh };
+  return { products, order, listName, locations, companies, stockByLoc, boxByLoc, stockByCompany, boxByCompany, loading, stale, error, refresh };
 }

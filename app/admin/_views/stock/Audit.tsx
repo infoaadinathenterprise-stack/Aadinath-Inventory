@@ -26,8 +26,7 @@ export default function Audit() {
   const list = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter(p => p.active_status !== false)
-      .filter(p => !q || p.product_name.toLowerCase().includes(q) || (p.stock_keeping_unit ?? '').toLowerCase().includes(q))
-      .sort((a, b) => a.product_name.localeCompare(b.product_name));
+      .filter(p => !q || p.product_name.toLowerCase().includes(q) || (p.stock_keeping_unit ?? '').toLowerCase().includes(q));
   }, [products, search]);
 
   const checkedCount = Object.values(done).filter(Boolean).length;

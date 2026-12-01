@@ -95,7 +95,7 @@ export default function Export({ role }: { role: UserRole }) {
       if (t != null && (!created || new Date(created).getTime() >= t)) return false;
       if (q) { const hay = [p.product_name, p.brand, p.model, p.stock_keeping_unit, p.type].filter(Boolean).join(' ').toLowerCase(); if (!hay.includes(q)) return false; }
       return true;
-    }).sort((a, b) => a.product_name.localeCompare(b.product_name));
+    });
   }, [active, category, stockF, from, to, search, totalPieces]);
 
   const toggleCol = (k: ColKey) => setCols(s => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });

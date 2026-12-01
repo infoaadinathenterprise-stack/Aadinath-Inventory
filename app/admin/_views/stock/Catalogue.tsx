@@ -40,7 +40,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
       if (filter === 'out' && tot > 0) return false;
       if (q) { const hay = [p.product_name, p.brand, p.model, p.stock_keeping_unit, p.type].filter(Boolean).join(' ').toLowerCase(); if (!hay.includes(q)) return false; }
       return true;
-    }).sort((a, b) => a.product_name.localeCompare(b.product_name));
+    });
   }, [active, category, filter, search, totalPieces]);
 
   function done(msg: string) { setAdjust(null); setEdit(null); show(msg, true); refresh(); }

@@ -50,12 +50,8 @@ export default function Reorder() {
   const low = useMemo(() => active.filter(p => (p.reorder_level ?? 0) > 0 && total(p) <= (p.reorder_level ?? 0)), [active, total]);
   const list = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return active.filter(p => !q || p.product_name.toLowerCase().includes(q)).sort((a, b) => {
-      const la = total(a) <= (a.reorder_level ?? 0) && (a.reorder_level ?? 0) > 0 ? 0 : 1;
-      const lb = total(b) <= (b.reorder_level ?? 0) && (b.reorder_level ?? 0) > 0 ? 0 : 1;
-      return la - lb || a.product_name.localeCompare(b.product_name);
-    });
-  }, [active, search, total]);
+    return active.filter(p => !q || p.product_name.toLowerCase().includes(q));
+  }, [active, search]);
 
   const selected = useMemo(() => active.filter(p => (parseInt(qty[p.product_id] || '0') || 0) > 0), [active, qty]);
   const setQ = (pid: number, v: string) => setQty(s => { const next = { ...s }; if (!v || parseInt(v) <= 0) delete next[pid]; else next[pid] = v; return next; });

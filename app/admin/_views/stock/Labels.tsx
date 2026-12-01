@@ -98,7 +98,7 @@ export default function Labels() {
   const active = useMemo(() => products.filter(p => p.active_status !== false), [products]);
   const list = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return active.filter(p => !q || p.product_name.toLowerCase().includes(q) || (p.stock_keeping_unit ?? '').toLowerCase().includes(q)).sort((a, b) => a.product_name.localeCompare(b.product_name));
+    return active.filter(p => !q || p.product_name.toLowerCase().includes(q) || (p.stock_keeping_unit ?? '').toLowerCase().includes(q));
   }, [active, search]);
 
   const instances: Product[] = useMemo(() => {
