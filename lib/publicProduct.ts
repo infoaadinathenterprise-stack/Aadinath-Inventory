@@ -39,6 +39,9 @@ export function toPublicProduct(row: Partial<Product> & { product_id: number; pr
     image_url:          row.image_url ?? null,
     total_stock,
     // Internal fields: never sent to the storefront.
+    pcs_per_pack:       null,
+    packs_per_box:      null,
+    pack_selling_price: null,
     buying_price:       null,
     reorder_level:      null,
     current_stock:      null,

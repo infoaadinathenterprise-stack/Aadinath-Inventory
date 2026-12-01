@@ -10,6 +10,11 @@ export interface Product {
   display_unit:       string | null;
   pieces_per_box:     number | null;
   box_selling_price:  number | null;
+  // Pack tier (supabase/31): a pack is pcs_per_pack pieces; a box is
+  // packs_per_box packs. pieces_per_box is kept = pcs_per_pack × packs_per_box.
+  pcs_per_pack:       number | null;
+  packs_per_box:      number | null;
+  pack_selling_price: number | null;
   reorder_level:      number | null;
   active_status:      boolean;
   selling_price:      number | null;
