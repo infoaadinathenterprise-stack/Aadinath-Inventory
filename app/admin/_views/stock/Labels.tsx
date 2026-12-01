@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback, type CSSProperties } from 'react';
 import JsBarcode from 'jsbarcode';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { supabase } from '@/lib/supabase';
@@ -26,7 +26,7 @@ type Printed = Record<number, { by: string | null; at: string }>;
 type Confirm = { title: string; msg: string; yesLabel: string; onYes: () => void };
 
 export default function Labels() {
-  const { products, loading } = useProducts();
+  const { products, loading, stockByLoc, boxByLoc } = useProducts();
   const [search, setSearch] = useState('');
   const [sel, setSel] = useState<Record<number, number>>({});
   // WiFi printing
@@ -108,6 +108,16 @@ export default function Labels() {
 
   function setCopies(pid: number, n: number) { setSel(s => { const next = { ...s }; if (n <= 0) delete next[pid]; else next[pid] = n; return next; }); }
 
+  // Stock split for a product, summed across all locations. quantity = loose
+  // pieces, box_quantity = whole boxes; total = loose + boxes × pieces_per_box.
+  const stockOf = useCallback((pid: number, piecesPerBox: number | null) => {
+    let loose = 0, boxes = 0;
+    for (const lid in stockByLoc) loose += stockByLoc[+lid]?.[pid] ?? 0;
+    for (const lid in boxByLoc) boxes += boxByLoc[+lid]?.[pid] ?? 0;
+    const perBox = piecesPerBox || 1;
+    return { loose, boxes, perBox, boxPcs: boxes * perBox, total: loose + boxes * perBox };
+  }, [stockByLoc, boxByLoc]);
+
   // A4 sheet print (browser). Marks the printed products and unchecks them.
   function printSheet() {
     const ids = Object.keys(sel).map(Number);
@@ -179,7 +189,7 @@ export default function Labels() {
         <div className="ops-search"><input className="ops-input" placeholder="Search products…" value={search} onChange={e => setSearch(e.target.value)} /></div>
         <div className="ops-tablewrap" style={{ marginBottom: 16 }}>
           <table className="ops-table">
-            <thead><tr><th>Product</th><th>SKU</th><th className="num">Price</th><th className="num">Copies</th></tr></thead>
+            <thead><tr><th>Product</th><th>SKU</th><th className="num">Price</th><th className="num">In stock</th><th className="num">Copies</th></tr></thead>
             <tbody>
               {list.map(p => {
                 const n = sel[p.product_id] ?? 0;
@@ -193,6 +203,21 @@ export default function Labels() {
                     </td>
                     <td style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: p.stock_keeping_unit ? 'var(--ink-2)' : 'var(--ink-3)' }}>{p.stock_keeping_unit || '— no SKU —'}</td>
                     <td className="num mono">{p.selling_price != null ? fmtKsh(p.selling_price) : '—'}</td>
+                    <td className="num">
+                      {(() => {
+                        const s = stockOf(p.product_id, p.pieces_per_box);
+                        const fill: CSSProperties = { background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--teal)', font: 'inherit' };
+                        return (
+                          <div style={{ fontSize: 12, lineHeight: 1.45, textAlign: 'right' }}>
+                            <button style={{ ...fill, fontWeight: 700 }} title="Set copies to every piece in stock" onClick={() => setCopies(p.product_id, s.total)}>{s.total} pcs</button>
+                            <div style={{ color: 'var(--ink-3)', fontSize: 11 }}>
+                              <button style={fill} title="Set copies to the loose pieces" onClick={() => setCopies(p.product_id, s.loose)}>{s.loose} loose</button>
+                              {s.boxes > 0 && <> · <button style={fill} title="Set copies to the number of boxes" onClick={() => setCopies(p.product_id, s.boxes)}>{s.boxes} box{s.boxes === 1 ? '' : 'es'}</button><span style={{ color: 'var(--ink-3)' }}> ×{s.perBox}</span></>}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </td>
                     <td className="num">
                       <div className="ops-stepper" style={{ justifyContent: 'flex-end' }}>
                         <button style={{ width: 28, height: 28 }} onClick={() => setCopies(p.product_id, n - 1)}>−</button>
