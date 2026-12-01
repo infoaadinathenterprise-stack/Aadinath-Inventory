@@ -11,7 +11,7 @@ import { productImageDataUrl } from '@/lib/productImage';
 import type { Product } from '@/lib/types';
 import {
   type CartLine, type PosUnit, buildSellOps, buildSalePayload,
-  defaultSellPrice, unitLabel, hasBulkUnit, maxForProduct,
+  defaultSellPrice, unitLabel, unitPieces, hasBulkUnit, hasPackUnit, maxForProduct,
   defaultUnticked, choiceSellPrice,
 } from '@/lib/posSale';
 
@@ -172,20 +172,39 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     setBoxPick(null);
   }
 
+  // Add one cart line for a product at the given unit (piece/pack/box), carrying
+  // its default price and component selection. Used by pack/box label scans.
+  function addUnitLine(p: Product, unit: PosUnit) {
+    const comps = componentMap[p.product_id] ?? [];
+    const unticked = defaultUnticked(comps);
+    const cp = choiceSellPrice(comps, unticked);
+    setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: 1, unit, sellPrice: cp ?? defaultSellPrice(p, unit), unticked }]);
+  }
+
   function resolveScan(code: string) {
     const raw = code.trim();
     if (!raw) return;
-    const bx = raw.match(/^BX(\d+)$/i);                 // depletable box sticker
+    const bx = raw.match(/^BX(\d+)$/i);                 // depletable container box sticker
     if (bx) { void addScannedBox(parseInt(bx[1], 10)); return; }
+    const pk = raw.match(/^PK:(.+)$/i);                  // product pack label "PK:<SKU>"
+    const box = raw.match(/^BOX:(.+)$/i);                // product box label  "BOX:<SKU>"
     const legacy = raw.match(/^BX:([^:]+):(\d+)$/i);     // legacy "BX:<SKU>:<pcs>"
-    const c = (legacy ? legacy[1] : raw).toLowerCase();
-    const bySku = products.filter(p => (p.stock_keeping_unit ?? '').trim().toLowerCase() === c);
-    const byName = products.filter(p => p.product_name.trim().toLowerCase() === c);
+    const key = (pk ? pk[1] : box ? box[1] : legacy ? legacy[1] : raw).trim().toLowerCase();
+    const bySku = products.filter(p => (p.stock_keeping_unit ?? '').trim().toLowerCase() === key);
+    const byName = products.filter(p => p.product_name.trim().toLowerCase() === key);
     const matches = bySku.length ? bySku : byName;
     if (matches.length === 0) { showToast(`No product: ${code}`, false); return; }
     if (matches.length > 1) { showToast(`"${code}" matches several — use search`, false); return; }
     const p = matches[0];
     if (!((sm[p.product_id] || 0) > 0 || (bm[p.product_id] || 0) > 0)) { showToast(`Not in ${locName}: ${p.product_name}`, false); return; }
+    if (pk) {
+      if (!hasPackUnit(p)) { showToast(`${p.product_name} has no pack size set`, false); return; }
+      addUnitLine(p, 'pack'); showToast(`${p.product_name} · 1 pack`, true); return;
+    }
+    if (box) {
+      if (!hasBulkUnit(p)) { showToast(`${p.product_name} has no box size set`, false); return; }
+      addUnitLine(p, 'box'); showToast(`${p.product_name} · 1 box`, true); return;
+    }
     if (legacy) {
       const pcs = parseInt(legacy[2], 10);
       setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: pcs, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: defaultUnticked(componentMap[p.product_id] ?? []) }]);
@@ -198,8 +217,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const estProfit = cart.reduce((s, c) => {
     const cost = c.product.buying_price;
     if (c.sellPrice == null || cost == null) return s;
-    const ppb = c.product.pieces_per_box ?? 0;
-    const costPer = c.unit === 'box' ? cost * ppb : cost;
+    const costPer = cost * unitPieces(c.product, c.unit);
     return s + (c.sellPrice - costPer) * c.qty;
   }, 0);
   const anyMissingPrice = cart.some(c => c.sellPrice == null || c.sellPrice <= 0);
@@ -351,10 +369,11 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
                           onChange={e => setQty(c.lineId, parseInt(e.target.value) || 1)} onWheel={e => e.currentTarget.blur()} />
                       ) : <span className="qn mono">{c.qty}</span>}
                       <button className="qb" onClick={() => setQty(c.lineId, c.qty + 1)}>+</button>
-                      {!c.boxId && hasBulkUnit(c.product) && (
+                      {!c.boxId && (hasBulkUnit(c.product) || hasPackUnit(c.product)) && (
                         <>
                           <button className={`utog${c.unit === 'piece' ? ' on' : ''}`} onClick={() => toggleUnit(c.lineId, 'piece')}>{unitLabel(c.product, 'piece')}</button>
-                          <button className={`utog${c.unit === 'box' ? ' on' : ''}`} onClick={() => toggleUnit(c.lineId, 'box')}>{unitLabel(c.product, 'box')}</button>
+                          {hasPackUnit(c.product) && <button className={`utog${c.unit === 'pack' ? ' on' : ''}`} onClick={() => toggleUnit(c.lineId, 'pack')}>{unitLabel(c.product, 'pack')}</button>}
+                          {hasBulkUnit(c.product) && <button className={`utog${c.unit === 'box' ? ' on' : ''}`} onClick={() => toggleUnit(c.lineId, 'box')}>{unitLabel(c.product, 'box')}</button>}
                         </>
                       )}
                     </div>
