@@ -3,7 +3,8 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import JsBarcode from 'jsbarcode';
 import { useProducts } from '@/lib/hooks/useProducts';
-import type { Product } from '@/lib/types';
+import { supabase } from '@/lib/supabase';
+import { USER_KEY, type Product } from '@/lib/types';
 import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings, savePrinterSettings } from '@/lib/wifiPrint';
 
 function Barcode({ value }: { value: string }) {
@@ -19,6 +20,11 @@ function Barcode({ value }: { value: string }) {
 const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 const PER_PAGE = 24;
 
+// A product whose stickers were already printed, from the shared labels_printed
+// table. One mark per product; cleared with "Clear printed" for a new batch.
+type Printed = Record<number, { by: string | null; at: string }>;
+type Confirm = { title: string; msg: string; yesLabel: string; onYes: () => void };
+
 export default function Labels() {
   const { products, loading } = useProducts();
   const [search, setSearch] = useState('');
@@ -30,6 +36,60 @@ export default function Labels() {
   const [sending, setSending] = useState(false);
   const [wifiMsg, setWifiMsg] = useState<{ text: string; ok: boolean } | null>(null);
   useEffect(() => { loadPrinterSettings().then(s => { setPrinterIp(s.printerIp); setPrinterPort(s.printerPort); }); }, []);
+
+  // ── Shared "✓ Printed" marks (labels_printed, supabase/27) ──────────────────
+  // Stored in the database so a label printed from one device shows as printed
+  // on every other device. Picked up on open, every 5s while the tab is visible,
+  // and when you return to it.
+  const [printed, setPrinted] = useState<Printed>({});
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+
+  const loadPrinted = useCallback(async () => {
+    const { data, error } = await supabase.from('labels_printed').select('product_id, printed_by, printed_at');
+    if (error) return; // can't read: keep what's on screen
+    const next: Printed = {};
+    for (const r of (data ?? []) as { product_id: number; printed_by: string | null; printed_at: string }[]) next[r.product_id] = { by: r.printed_by, at: r.printed_at };
+    setPrinted(next);
+  }, []);
+  useEffect(() => {
+    loadPrinted();
+    const t = setInterval(() => { if (document.visibilityState === 'visible') loadPrinted(); }, 5000);
+    const onShow = () => { if (document.visibilityState === 'visible') loadPrinted(); };
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('focus', onShow);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onShow); window.removeEventListener('focus', onShow); };
+  }, [loadPrinted]);
+
+  // Record that these products were just printed — shared with every device.
+  const markPrinted = useCallback(async (ids: number[]) => {
+    if (ids.length === 0) return;
+    const by = (() => { try { return localStorage.getItem(USER_KEY); } catch { return null; } })();
+    const at = new Date().toISOString();
+    setPrinted(prev => { const next = { ...prev }; for (const id of ids) next[id] = { by, at }; return next; });
+    const { error } = await supabase.from('labels_printed').upsert(ids.map(product_id => ({ product_id, printed_by: by, printed_at: at })));
+    if (error) setWifiMsg({ text: 'Printed, but the ✓ mark could not be saved for other devices: ' + error.message, ok: false });
+  }, []);
+
+  function clearPrinted() {
+    setConfirm({
+      title: 'Clear printed marks',
+      msg: 'Clear the “✓ Printed” marks for everyone? Do this when you start a fresh batch of labels.',
+      yesLabel: 'Clear printed',
+      onYes: async () => { setConfirm(null); setPrinted({}); await supabase.from('labels_printed').delete().gte('product_id', 0); },
+    });
+  }
+
+  // "Warn but allow": if any of these were already printed, ask before printing.
+  function withReprintCheck(ids: number[], proceed: () => void) {
+    const dupes = ids.filter(id => printed[id]);
+    if (dupes.length === 0) { proceed(); return; }
+    setConfirm({
+      title: 'Already printed',
+      msg: `${dupes.length} of these ${dupes.length === 1 ? 'label was' : 'labels were'} already printed by someone. Print again?`,
+      yesLabel: 'Print again',
+      onYes: () => { setConfirm(null); proceed(); },
+    });
+  }
 
   const active = useMemo(() => products.filter(p => p.active_status !== false), [products]);
   const list = useMemo(() => {
@@ -44,11 +104,23 @@ export default function Labels() {
   }, [active, sel]);
   const pages = useMemo(() => { const ps: Product[][] = []; for (let i = 0; i < instances.length; i += PER_PAGE) ps.push(instances.slice(i, i + PER_PAGE)); return ps; }, [instances]);
   const totalLabels = instances.length;
+  const printedCount = Object.keys(printed).length;
 
   function setCopies(pid: number, n: number) { setSel(s => { const next = { ...s }; if (n <= 0) delete next[pid]; else next[pid] = n; return next; }); }
 
-  const sendWifi = useCallback(async () => {
-    const items = Object.entries(sel).map(([pid, copies]) => ({ product: active.find(p => p.product_id === Number(pid)), copies }))
+  // A4 sheet print (browser). Marks the printed products and unchecks them.
+  function printSheet() {
+    const ids = Object.keys(sel).map(Number);
+    if (ids.length === 0) return;
+    withReprintCheck(ids, () => {
+      window.print();
+      markPrinted(ids);
+      setSel({});
+    });
+  }
+
+  const runWifi = useCallback(async (ids: number[]) => {
+    const items = ids.map(id => ({ product: active.find(p => p.product_id === id), copies: sel[id] }))
       .filter((x): x is { product: Product; copies: number } => !!x.product);
     if (items.length === 0) return;
     const pr = LABEL_PRESETS.find(p => p.key === preset) ?? LABEL_PRESETS[0];
@@ -60,12 +132,23 @@ export default function Labels() {
       const jobId = await queuePrintJob(jobs, printerIp, parseInt(printerPort) || 9100);
       setWifiMsg({ text: `Sent ${count} label${count === 1 ? '' : 's'} — waiting for the printer…`, ok: true });
       const res = await waitForPrintJob(jobId);
-      if (res?.status === 'done') setWifiMsg({ text: `Printed ${count} label${count === 1 ? '' : 's'} ✓`, ok: true });
+      if (res?.status === 'done') {
+        // Really printed now → mark for every device and uncheck.
+        await markPrinted(ids);
+        setSel(s => { const n = { ...s }; for (const id of ids) delete n[id]; return n; });
+        setWifiMsg({ text: `Printed ${count} label${count === 1 ? '' : 's'} ✓ — unchecked`, ok: true });
+      }
       else if (res?.status === 'failed') setWifiMsg({ text: `Printer error: ${res.message ?? 'failed'}`, ok: false });
       else setWifiMsg({ text: 'Queued — the printer PC has not reported back yet. Check the relay.', ok: false });
     } catch (e) { setWifiMsg({ text: e instanceof Error ? e.message : 'Could not send to printer', ok: false }); }
     finally { setSending(false); }
-  }, [sel, active, preset, printerIp, printerPort]);
+  }, [sel, active, preset, printerIp, printerPort, markPrinted]);
+
+  function sendWifi() {
+    const ids = Object.keys(sel).map(Number);
+    if (ids.length === 0) return;
+    withReprintCheck(ids, () => { runWifi(ids); });
+  }
 
   if (loading && products.length === 0) return <div className="ops-spin" />;
 
@@ -74,8 +157,9 @@ export default function Labels() {
       <div className="ops-pagehead print-hide">
         <div><h2 style={{ fontSize: 17 }}>Print labels</h2><p>{totalLabels} label{totalLabels === 1 ? '' : 's'} selected · barcode + name + price (A4 sheet)</p></div>
         <div style={{ display: 'flex', gap: 8 }}>
-          {totalLabels > 0 && <button className="ops-btn" onClick={() => setSel({})}>Clear</button>}
-          <button className="ops-btn primary" disabled={totalLabels === 0} onClick={() => window.print()}>Print {totalLabels || ''}</button>
+          {printedCount > 0 && <button className="ops-btn" onClick={clearPrinted} title="Reset the shared ✓ Printed marks">Clear printed ({printedCount})</button>}
+          {totalLabels > 0 && <button className="ops-btn" onClick={() => setSel({})}>Clear selection</button>}
+          <button className="ops-btn primary" disabled={totalLabels === 0} onClick={printSheet}>Print {totalLabels || ''}</button>
         </div>
       </div>
 
@@ -88,7 +172,7 @@ export default function Labels() {
           <button className="ops-btn primary" disabled={totalLabels === 0 || sending} onClick={sendWifi}>{sending ? 'Sending…' : `Send ${totalLabels || ''} to WiFi printer`}</button>
         </div>
         {wifiMsg && <div style={{ marginTop: 8, fontSize: 13, color: wifiMsg.ok ? 'var(--green)' : 'var(--red)' }}>{wifiMsg.text}</div>}
-        <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--ink-3)' }}>Sends the selected labels (DataMatrix of the SKU + name) to the relay on the shop PC. Relay status is in People &amp; Settings → Printer.</div>
+        <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--ink-3)' }}>Sends the selected labels (DataMatrix of the SKU + name) to the relay on the shop PC. A “✓ Printed” mark is shared with every device so the same sticker isn’t printed twice. Relay status is in People &amp; Settings → Printer.</div>
       </div>
 
       <div className="print-hide">
@@ -99,9 +183,14 @@ export default function Labels() {
             <tbody>
               {list.map(p => {
                 const n = sel[p.product_id] ?? 0;
+                const pr = printed[p.product_id];
                 return (
                   <tr key={p.product_id} style={n > 0 ? { background: 'var(--teal-50)' } : undefined}>
-                    <td style={{ fontWeight: 600 }}>{p.product_name}</td>
+                    <td style={{ fontWeight: 600 }}>
+                      {p.product_name}
+                      {pr && <span className="ops-tag green" style={{ marginLeft: 8, fontSize: 10, verticalAlign: 'middle' }}
+                        title={`Printed${pr.by ? ' by ' + pr.by : ''} · ${new Date(pr.at).toLocaleString()}`}>✓ Printed{pr.by ? ' · ' + pr.by : ''}</span>}
+                    </td>
                     <td style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: p.stock_keeping_unit ? 'var(--ink-2)' : 'var(--ink-3)' }}>{p.stock_keeping_unit || '— no SKU —'}</td>
                     <td className="num mono">{p.selling_price != null ? fmtKsh(p.selling_price) : '—'}</td>
                     <td className="num">
@@ -132,6 +221,19 @@ export default function Labels() {
               ))}
             </div>
           ))}
+        </div>
+      )}
+
+      {confirm && (
+        <div className="ops-overlay print-hide" onClick={() => setConfirm(null)}>
+          <div className="ops-card" style={{ maxWidth: 380, padding: 20 }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontWeight: 650, fontSize: 15, marginBottom: 8 }}>{confirm.title}</div>
+            <p style={{ fontSize: 13, color: 'var(--ink-2)', margin: '0 0 16', lineHeight: 1.5 }}>{confirm.msg}</p>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="ops-btn" onClick={() => setConfirm(null)}>Cancel</button>
+              <button className="ops-btn primary" onClick={confirm.onYes}>{confirm.yesLabel}</button>
+            </div>
+          </div>
         </div>
       )}
     </>
