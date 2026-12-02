@@ -215,7 +215,7 @@ export default function Labels() {
         <div style={{ display: 'flex', gap: 8 }}>
           {printedCount > 0 && <button className="ops-btn" onClick={clearPrinted} title="Reset the shared ✓ Printed marks">Clear printed ({printedCount})</button>}
           {totalLabels > 0 && <button className="ops-btn" onClick={() => setSel({})}>Clear selection</button>}
-          <button className="ops-btn" onClick={() => setCustomBox(true)} title="Make a part-box of any piece count and print its label">📦 Custom box</button>
+          <button className="ops-btn" onClick={() => setCustomBox(true)} title="Make a box or pack of any piece count and print its label">📦 Custom box / pack</button>
           <button className="ops-btn" onClick={() => setShowPrinter(s => !s)} aria-expanded={showPrinter} title="Printer label size / IP">⚙ Printer {showPrinter ? '▲' : '▾'}</button>
           <button className="ops-btn primary" disabled={totalLabels === 0 || sending} onClick={sendWifi}>{sending ? 'Sending…' : `Print ${totalLabels || ''}`}</button>
         </div>
@@ -226,7 +226,7 @@ export default function Labels() {
         {(['piece', 'pack', 'box', 'all'] as const).map(t => (
           <button key={t} className={`ops-btn${labelType === t ? ' primary' : ''}`} style={{ textTransform: 'capitalize' }} onClick={() => setLabelType(t)}>{t}</button>
         ))}
-        <span className="labels-type-hint" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · {labelType === 'piece' ? 'a product without that size prints as a piece.' : labelType === 'all' ? 'All prints every sticker a product has — piece, plus pack / box where a size is set.' : `set a product's ${labelType} size in Catalogue → Edit to print its ${labelType} sticker.`}{labelType === 'box' || labelType === 'all' ? ' Part-box (e.g. 5 left over)? Use 📦 Custom box.' : ''}</span>
+        <span className="labels-type-hint" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · {labelType === 'piece' ? 'a product without that size prints as a piece.' : labelType === 'all' ? 'All prints every sticker a product has — piece, plus pack / box where a size is set.' : `set a product's ${labelType} size in Catalogue → Edit to print its ${labelType} sticker.`}{labelType === 'box' || labelType === 'all' || labelType === 'pack' ? ' Odd count (e.g. 5 left over)? Use 📦 Custom box / pack.' : ''}</span>
       </div>
 
       <div className="ops-search" style={{ marginBottom: 0, marginTop: 10 }}>
@@ -369,13 +369,20 @@ function CustomBoxModal({
     return m?.product_id ?? null;
   });
   const [locId, setLocId] = useState(locations[0]?.location_id ?? 1);
+  const [mode, setMode] = useState<'box' | 'pack'>('box');
   const [rows, setRows] = useState<{ key: number; pcs: string }[]>([{ key: 1, pcs: '' }]);
+  const [price, setPrice] = useState('');   // pack price (per pack), pack mode only
   const [addStock, setAddStock] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const nextKey = useRef(2);
 
   const product = products.find(p => p.product_id === pid) ?? null;
+  const isPack = mode === 'pack';
+  const noun = isPack ? 'pack' : 'box';
+  const nounPl = isPack ? 'packs' : 'boxes';
+  // Default pack price = the product's pack price (or piece × pcs/pack).
+  const defPackPrice = product ? defaultSellPrice(product, 'pack') : null;
   const matches = useMemo(() => {
     const q = psearch.trim().toLowerCase();
     if (!q) return [];
@@ -394,9 +401,13 @@ function CustomBoxModal({
   const counts = rows.map(r => parseInt(r.pcs) || 0).filter(n => n > 0);
   const totalPcs = counts.reduce((s, n) => s + n, 0);
 
+  // The price each pack sells for: what was typed, else the product's pack price.
+  const packPrice = isPack ? (price.trim() ? (parseFloat(price) || 0) : (defPackPrice ?? null)) : null;
+
   async function run() {
     if (!product) { setErr('Pick a product first'); return; }
-    if (counts.length === 0) { setErr('Add at least one box with a piece count'); return; }
+    if (counts.length === 0) { setErr(`Add at least one ${noun} with a piece count`); return; }
+    if (isPack && (packPrice == null || packPrice <= 0)) { setErr('Set a pack price (or give this product a pack price in Catalogue → Edit)'); return; }
     setBusy(true); setErr('');
     // When these aren't new goods, the boxed pieces must already be loose in
     // stock here — box_items may not exceed the product's quantity at this
@@ -407,34 +418,34 @@ function CustomBoxModal({
       let inBoxes = 0;
       if (ids.length) { const { data: bi } = await supabase.from('box_items').select('pcs').eq('product_id', product.product_id).in('box_id', ids); inBoxes = (bi ?? []).reduce((s, r) => s + ((r as { pcs: number }).pcs || 0), 0); }
       const loose = (stockByLoc[locId]?.[product.product_id] ?? 0) - inBoxes;
-      if (totalPcs > loose) { setErr(`Only ${loose} loose piece${loose === 1 ? '' : 's'} here to box up. Tick “new goods” if these are arriving stock.`); setBusy(false); return; }
+      if (totalPcs > loose) { setErr(`Only ${loose} loose piece${loose === 1 ? '' : 's'} here to ${noun} up. Tick “new goods” if these are arriving stock.`); setBusy(false); return; }
     }
     const boxIds: number[] = [];
     try {
       for (const pcs of counts) {
         const { data: box, error: be } = await supabase.from('product_boxes')
-          .insert({ location_id: locId, status: 'sealed', product_id: product.product_id, pcs }).select('box_id').single();
-        if (be || !box) throw be ?? new Error('Could not create the box');
+          .insert({ location_id: locId, status: 'sealed', product_id: product.product_id, pcs, kind: mode, unit_price: isPack ? packPrice : null }).select('box_id').single();
+        if (be || !box) throw be ?? new Error(`Could not create the ${noun}`);
         const boxId = (box as { box_id: number }).box_id;
         const { error: ie } = await supabase.from('box_items').insert({ box_id: boxId, product_id: product.product_id, pcs });
         if (ie) throw ie;
-        if (addStock) { const ops = buildAddOps(product, locId, pcs, `Boxed into BX${boxId}`); if (ops.length) await stockTxn(ops); }
+        if (addStock) { const ops = buildAddOps(product, locId, pcs, `${isPack ? 'Packed' : 'Boxed'} into BX${boxId}`); if (ops.length) await stockTxn(ops); }
         boxIds.push(boxId);
       }
     } catch (e) {
-      onToast('Could not create the boxes: ' + (e instanceof Error ? e.message : String(e)), false);
+      onToast(`Could not create the ${noun}s: ` + (e instanceof Error ? e.message : String(e)), false);
       setBusy(false); refresh(); return;
     }
-    // Boxes exist now — try to print their BX labels on the WiFi printer.
+    // Records exist now — try to print their BX labels on the WiFi printer.
     try {
       const items = boxIds.map(id => ({ product, copies: 1, barcodeValue: savedBoxBarcode(id) }));
       const pr = LABEL_PRESETS.find(p => p.key === preset) ?? LABEL_PRESETS[0];
       const jobs = await buildLabelJobs(items, pr.widthMm, pr.heightMm);
       const jobId = await queuePrintJob(jobs, printerIp, parseInt(printerPort) || 9100);
       await waitForPrintJob(jobId);
-      onToast(`Created ${boxIds.length} box${boxIds.length === 1 ? '' : 'es'} (${counts.join(' + ')} pcs) · sent to the printer ✓`, true);
+      onToast(`Created ${boxIds.length} ${noun}${boxIds.length === 1 ? '' : 's'} (${counts.join(' + ')} pcs) · sent to the printer ✓`, true);
     } catch {
-      onToast(`Created ${boxIds.length} box${boxIds.length === 1 ? '' : 'es'} (BX${boxIds.join(', BX')}) ✓ — couldn't reach the printer; reprint from Stock → Boxes.`, false);
+      onToast(`Created ${boxIds.length} ${noun}${boxIds.length === 1 ? '' : 's'} (BX${boxIds.join(', BX')}) ✓ — couldn't reach the printer; reprint from Stock → Boxes.`, false);
     }
     refresh(); onClose();
   }
@@ -442,9 +453,16 @@ function CustomBoxModal({
   return (
     <div className="ops-overlay print-hide" onClick={onClose}>
       <div className="ops-modal" style={{ maxWidth: 440 }} onClick={e => e.stopPropagation()}>
-        <div className="mh"><h3>📦 Custom box label</h3><button className="x" onClick={onClose}>×</button></div>
+        <div className="mh"><h3>📦 Custom box / pack</h3><button className="x" onClick={onClose}>×</button></div>
         <div className="mb">
-          <p style={{ fontSize: 12.5, color: 'var(--ink-3)', margin: '0 0 12' }}>Make a part-box with any piece count (e.g. the 5 left over from a box of 20). Each row becomes its own saved box with its own scannable <code>BX</code> label.</p>
+          <div className="ops-seg" style={{ marginBottom: 12 }}>
+            {(['box', 'pack'] as const).map(m => <button key={m} className={mode === m ? 'on' : ''} style={{ textTransform: 'capitalize' }} onClick={() => setMode(m)}>{m}</button>)}
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--ink-3)', margin: '0 0 12' }}>
+            {isPack
+              ? <>Make packs of any piece count. Each becomes its own saved <b>pack</b> with a scannable <code>BX</code> label that sells the whole pack at the pack price.</>
+              : <>Make a part-box of any piece count (e.g. the 5 left over from a box of 20). Each becomes its own saved <b>box</b> with a scannable <code>BX</code> label that sells at the piece price.</>}
+          </p>
           <div className="ops-field">
             <label>Product</label>
             {product ? (
@@ -472,7 +490,15 @@ function CustomBoxModal({
             <label>Location</label>
             <select value={locId} onChange={e => setLocId(Number(e.target.value))}>{locations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}</select>
           </div>
-          <label className="ops-lbl">Boxes to make <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(pieces in each)</span></label>
+          {isPack && (
+            <div className="ops-field">
+              <label>Pack price (Ksh)</label>
+              <input type="number" min="0" value={price} placeholder={defPackPrice != null ? String(defPackPrice) : 'price per pack'}
+                onFocus={e => e.currentTarget.select()} onChange={e => setPrice(e.target.value)} onWheel={e => e.currentTarget.blur()} />
+              <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 4 }}>{defPackPrice != null ? `Blank = the product's pack price (Ksh ${defPackPrice.toLocaleString('en-KE')}).` : 'Each pack sells for this whole price when scanned.'}</div>
+            </div>
+          )}
+          <label className="ops-lbl" style={{ textTransform: 'capitalize' }}>{nounPl} to make <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(pieces in each)</span></label>
           {rows.map(r => (
             <div key={r.key} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
               <input type="number" min="1" value={r.pcs} placeholder="pcs"
@@ -481,7 +507,7 @@ function CustomBoxModal({
               {rows.length > 1 && <button className="cx" onClick={() => rmRow(r.key)} aria-label="Remove">×</button>}
             </div>
           ))}
-          <button className="ops-btn" onClick={addRow} style={{ marginTop: 2 }}>+ Another box</button>
+          <button className="ops-btn" onClick={addRow} style={{ marginTop: 2 }}>+ Another {noun}</button>
           <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer', margin: '12px 0 0' }}>
             <input type="checkbox" checked={addStock} onChange={e => setAddStock(e.target.checked)} /> These are new goods — add the pieces to stock
           </label>

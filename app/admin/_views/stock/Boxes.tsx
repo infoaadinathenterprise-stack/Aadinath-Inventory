@@ -8,7 +8,7 @@ import { stockTxn, voidBox } from '@/lib/stockActions';
 import { buildAddOps } from '@/lib/stockAdjust';
 import ScanButton from '../../components/ScanButton';
 
-interface Box { box_id: number; location_id: number | null; status: string; created_at: string }
+interface Box { box_id: number; location_id: number | null; status: string; created_at: string; kind?: string; unit_price?: number | null }
 interface Item { id: number; box_id: number; product_id: number; pcs: number }
 interface Row { key: number; productId: number | ''; pcs: string }
 
@@ -38,7 +38,7 @@ export default function Boxes() {
 
   const load = useCallback(async () => {
     const [b, it] = await Promise.all([
-      supabase.from('product_boxes').select('box_id, location_id, status, created_at').in('status', ['sealed', 'open']).order('box_id', { ascending: false }).limit(500),
+      supabase.from('product_boxes').select('box_id, location_id, status, created_at, kind, unit_price').in('status', ['sealed', 'open']).order('box_id', { ascending: false }).limit(500),
       supabase.from('box_items').select('id, box_id, product_id, pcs'),
     ]);
     setBoxes((b.data ?? []) as Box[]);
@@ -137,7 +137,7 @@ export default function Boxes() {
 
       {/* Active boxes */}
       <div className="ops-pagehead print-hide">
-        <div><h2 style={{ fontSize: 17 }}>Active boxes</h2><p>{boxes.length} sealed/open · a box can hold several products</p></div>
+        <div><h2 style={{ fontSize: 17 }}>Active boxes &amp; packs</h2><p>{boxes.length} sealed/open · packs sell at their pack price, boxes at the piece price</p></div>
         {boxes.length > 0 && <button className="ops-btn" onClick={() => { setPrintIds(boxes.map(b => b.box_id)); setTimeout(() => window.print(), 80); }}>Print all stickers</button>}
       </div>
       <div className="ops-search print-hide"><input className="ops-input" autoFocus placeholder="Search or scan — box number or product…" value={search} onChange={e => setSearch(e.target.value)} /><ScanButton onScan={setSearch} /></div>
@@ -154,8 +154,9 @@ export default function Boxes() {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
                         <span className="ops-tag teal mono">BX{b.box_id}</span>
+                        <span className={`ops-tag ${b.kind === 'pack' ? 'amber' : 'gray'}`}>{b.kind === 'pack' ? 'Pack' : 'Box'}</span>
                         <span className={`ops-tag ${b.status === 'open' ? 'amber' : 'gray'}`}>{b.status}</span>
-                        <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{locName(b.location_id)} · {tot} pcs</span>
+                        <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{locName(b.location_id)} · {tot} pcs{b.kind === 'pack' && b.unit_price != null ? ` · Ksh ${Math.round(b.unit_price).toLocaleString('en-KE')}/pack` : ''}</span>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                         {its.map(it => <div key={it.id} style={{ fontSize: 13 }}><b className="mono">{it.pcs}</b> × {prodName(it.product_id)}</div>)}

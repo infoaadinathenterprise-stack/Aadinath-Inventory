@@ -17,8 +17,10 @@ export interface CartLine {
   unit: PosUnit;
   sellPrice: number | null;
   unticked: number[];  // component_product_ids NOT to deduct
-  boxId?: number;      // set when this row sells pieces FROM a scanned box
+  boxId?: number;      // set when this row sells pieces FROM a scanned box/pack
   boxPcs?: number;     // that box's remaining pieces (qty cap)
+  kind?: 'box' | 'pack'; // 'pack' = a scanned pack record, sold whole at flatPrice
+  flatPrice?: number;  // whole-line price (a pack sells for this, not sellPrice × qty)
 }
 
 // (dq, db) deltas when removing `qty` of `unit` from a spot holding (pcs, bx).
@@ -143,7 +145,9 @@ export function buildSellOps(line: CartLine, ctx: Ctx, work: Map<string, { pcs: 
     }
   }
 
-  const priceSuffix = sellPrice != null
+  const priceSuffix = line.flatPrice != null
+    ? ` · pack of ${qty} @ Ksh ${line.flatPrice.toLocaleString('en-KE')}`
+    : sellPrice != null
     ? ` · ${qty} ${unitLabel(p, unit).toLowerCase()}${qty === 1 ? '' : 's'} @ Ksh ${sellPrice} = Ksh ${(qty * sellPrice).toLocaleString('en-KE')}`
     : '';
 
@@ -179,20 +183,26 @@ export function buildSellOps(line: CartLine, ctx: Ctx, work: Map<string, { pcs: 
   return ops;
 }
 
+// The money a cart line brings in: a pack's whole-line flatPrice, otherwise
+// the per-unit price × quantity.
+export function lineRevenue(i: CartLine): number {
+  return i.flatPrice ?? (i.sellPrice ?? 0) * i.qty;
+}
+
 export function buildSalePayload(lines: CartLine[], locationId: number): SalePayload {
   return {
     sale_date: localDay(),
     location_id: locationId,
-    total_amount: lines.reduce((s, i) => s + (i.sellPrice ?? 0) * i.qty, 0),
+    total_amount: lines.reduce((s, i) => s + lineRevenue(i), 0),
     item_count: lines.reduce((s, i) => s + i.qty, 0),
     items: lines.map(i => ({
       product_id: i.product.product_id,
       product_name: i.product.product_name,
       quantity: i.qty,
-      unit: i.boxId ? `From box #${i.boxId}` : unitLabel(i.product, i.unit),
-      unit_price: i.sellPrice ?? null,
+      unit: i.boxId ? (i.kind === 'pack' ? `Pack #${i.boxId}` : `From box #${i.boxId}`) : unitLabel(i.product, i.unit),
+      unit_price: i.flatPrice != null ? (i.qty > 0 ? i.flatPrice / i.qty : i.flatPrice) : (i.sellPrice ?? null),
       cost_price: i.product.buying_price ?? null,
-      line_total: i.sellPrice != null ? i.sellPrice * i.qty : null,
+      line_total: i.flatPrice != null ? i.flatPrice : (i.sellPrice != null ? i.sellPrice * i.qty : null),
       company_id: DEFAULT_COMPANY_ID,
     })),
   };

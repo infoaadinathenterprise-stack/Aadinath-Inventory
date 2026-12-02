@@ -13,7 +13,7 @@ import type { Product } from '@/lib/types';
 import { sectionRuns } from '@/lib/productOrder';
 import RunHead from '../../_ui/RunHead';
 import {
-  type CartLine, type PosUnit, buildSellOps, buildSalePayload,
+  type CartLine, type PosUnit, buildSellOps, buildSalePayload, lineRevenue,
   defaultSellPrice, unitLabel, unitPieces, hasBulkUnit, hasPackUnit, maxForProduct,
   defaultUnticked, choiceSellPrice,
 } from '@/lib/posSale';
@@ -122,6 +122,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   function setQty(lineId: number, qty: number) {
     setCart(prev => prev.flatMap(c => {
       if (c.lineId !== lineId) return [c];
+      if (c.kind === 'pack') return [c];           // a pack sells as a whole; its qty is fixed
       if (qty <= 0) return [];
       const max = c.boxId ? (c.boxPcs ?? qty) : maxForProduct(c.product, c.unit, locations, stockByLoc, boxByLoc);
       return [{ ...c, qty: Math.min(qty, max) }];
@@ -132,7 +133,10 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   }
   function setPrice(lineId: number, v: string) {
     const n = v === '' ? null : parseFloat(v);
-    setCart(prev => prev.map(c => c.lineId === lineId ? { ...c, sellPrice: n == null || isNaN(n) ? null : n } : c));
+    const val = n == null || isNaN(n) ? null : n;
+    setCart(prev => prev.map(c => c.lineId === lineId
+      ? (c.kind === 'pack' ? { ...c, flatPrice: val ?? undefined } : { ...c, sellPrice: val })
+      : c));
   }
   function removeLine(lineId: number) { setCart(prev => prev.filter(c => c.lineId !== lineId)); }
 
@@ -144,10 +148,19 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty, unit: 'piece' as PosUnit, sellPrice: p.selling_price ?? null, unticked: defaultUnticked(componentMap[p.product_id] ?? []), boxId, boxPcs }]);
   }
 
+  // Add a scanned PACK record as one whole line, sold at its stored pack price.
+  // qty stays the pack's piece count so stock deducts and the record depletes
+  // exactly like a box; the money comes from flatPrice, not price × qty.
+  function addPackLine(boxId: number, productId: number, pcs: number, price: number | null) {
+    const p = products.find(x => x.product_id === productId);
+    if (!p) return;
+    setCart(prev => [...prev, { lineId: lineSeq.current++, product: p, qty: pcs, unit: 'piece' as PosUnit, sellPrice: null, flatPrice: price ?? defaultSellPrice(p, 'pack') ?? undefined, kind: 'pack', unticked: defaultUnticked(componentMap[p.product_id] ?? []), boxId, boxPcs: pcs }]);
+  }
+
   // Scan a box sticker "BX<box_id>": a box can hold several products. One product
   // → add it straight; several → open a picker to choose what to sell from it.
   async function addScannedBox(boxId: number) {
-    const { data: box } = await supabase.from('product_boxes').select('box_id, status, location_id').eq('box_id', boxId).maybeSingle();
+    const { data: box } = await supabase.from('product_boxes').select('box_id, status, location_id, kind, unit_price').eq('box_id', boxId).maybeSingle();
     if (!box) { showToast(`No box #${boxId}`, false); return; }
     if (box.status !== 'sealed' && box.status !== 'open') { showToast(`Box #${boxId} is ${box.status}`, false); return; }
     if (box.location_id != null && box.location_id !== locationId) {
@@ -160,9 +173,16 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     if (live.length === 1) {
       const already = cart.filter(c => c.boxId === boxId && c.product.product_id === live[0].product_id).reduce((s, c) => s + c.qty, 0);
       const left = live[0].pcs - already;
-      if (left <= 0) { showToast(`Box #${boxId} already in the sale`, false); return; }
+      const pname = products.find(p => p.product_id === live[0].product_id)?.product_name;
+      const isPack = box.kind === 'pack';
+      if (left <= 0) { showToast(`${isPack ? 'Pack' : 'Box'} #${boxId} already in the sale`, false); return; }
+      if (isPack) {
+        addPackLine(boxId, live[0].product_id, live[0].pcs, box.unit_price ?? null);
+        showToast(`Pack #${boxId} — ${pname} · ${live[0].pcs} pcs`, true);
+        return;
+      }
       addBoxLine(boxId, live[0].product_id, live[0].pcs, left);
-      showToast(`Box #${boxId} — ${products.find(p => p.product_id === live[0].product_id)?.product_name} · ${left}`, true);
+      showToast(`Box #${boxId} — ${pname} · ${left}`, true);
       return;
     }
     setPickQty({}); setBoxPick({ boxId, items: live });
@@ -220,14 +240,14 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     addToCart(p);
   }
 
-  const total = cart.reduce((s, c) => s + (c.sellPrice ?? 0) * c.qty, 0);
+  const total = cart.reduce((s, c) => s + lineRevenue(c), 0);
   const estProfit = cart.reduce((s, c) => {
     const cost = c.product.buying_price;
-    if (c.sellPrice == null || cost == null) return s;
+    if (cost == null) return s;
     const costPer = cost * unitPieces(c.product, c.unit);
-    return s + (c.sellPrice - costPer) * c.qty;
+    return s + (lineRevenue(c) - costPer * c.qty);
   }, 0);
-  const anyMissingPrice = cart.some(c => c.sellPrice == null || c.sellPrice <= 0);
+  const anyMissingPrice = cart.some(c => { const p = c.flatPrice ?? c.sellPrice; return p == null || p <= 0; });
   const vat = total * 16 / 116; // prices are VAT-inclusive (Kenya 16%)
 
   async function completeSale() {
@@ -346,14 +366,16 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
           <div className="cth"><h3>Current sale</h3><span className="pill">{cart.reduce((s, c) => s + c.qty, 0)} item{cart.reduce((s, c) => s + c.qty, 0) === 1 ? '' : 's'}</span></div>
           <div className="clist">
             {cart.length === 0 ? <div className="ops-empty">Tap products to add them.</div> : cart.map(c => {
-              const line = (c.sellPrice ?? 0) * c.qty;
+              const line = lineRevenue(c);
               const comps = componentMap[c.product.product_id] ?? [];
               return (
                 <div className="ops-citem" key={c.lineId}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="cn">{c.product.product_name}</div>
                     {c.boxId ? (
-                      <div className="cmeta"><span className="ops-tag teal">Box #{c.boxId}</span> selling {c.qty} of {c.boxPcs} in box</div>
+                      c.kind === 'pack'
+                        ? <div className="cmeta"><span className="ops-tag teal">Pack #{c.boxId}</span> {c.qty} pcs · sold at pack price</div>
+                        : <div className="cmeta"><span className="ops-tag teal">Box #{c.boxId}</span> selling {c.qty} of {c.boxPcs} in box</div>
                     ) : comps.length > 0 && (() => {
                       const groups = Array.from(new Set(comps.filter(x => x.choice_group).map(x => x.choice_group as string)));
                       const always = comps.filter(x => !x.choice_group).length;
@@ -379,6 +401,9 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
                         </>
                       );
                     })()}
+                    {c.kind === 'pack' ? (
+                      <div className="cq"><span className="qn mono">{c.qty} pcs</span></div>
+                    ) : (
                     <div className="cq">
                       <button className="qb" onClick={() => setQty(c.lineId, c.qty - 1)}>−</button>
                       {c.boxId ? (
@@ -394,9 +419,10 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
                         </>
                       )}
                     </div>
+                    )}
                   </div>
                   <div className="cprice">
-                    <input type="number" min="0" value={c.sellPrice ?? ''} placeholder="price"
+                    <input type="number" min="0" value={(c.kind === 'pack' ? c.flatPrice : c.sellPrice) ?? ''} placeholder={c.kind === 'pack' ? 'pack price' : 'price'}
                       onChange={e => setPrice(c.lineId, e.target.value)} onWheel={e => e.currentTarget.blur()} />
                     <div className="cmeta mono" style={{ marginTop: 3 }}>{fmtKsh(line)}</div>
                   </div>
