@@ -38,6 +38,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const [mvFrom, setMvFrom] = useState(0);
   const [mvTo, setMvTo] = useState(0);
   const [mvQty, setMvQty] = useState('1');
+  const [mvUnit, setMvUnit] = useState<PosUnit>('piece');
   const [mvBusy, setMvBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [boxPick, setBoxPick] = useState<{ boxId: number; items: { product_id: number; pcs: number }[] } | null>(null);
@@ -257,13 +258,18 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   }
 
   function openMove() {
+    // Auto-pick the product you're working with — the last one added/scanned to
+    // the cart — so there's no product dropdown to hunt through.
+    const active = cart.length ? cart[cart.length - 1].product.product_id : '';
     const other = locations.find(l => l.location_id !== locationId);
     setMvFrom(locationId);
     setMvTo(other?.location_id ?? locationId);
-    setMvPid(''); setMvQty('1'); setMoveOpen(true);
+    setMvPid(active); setMvUnit('piece'); setMvQty('1'); setMoveOpen(true);
   }
   const mvProd = mvPid === '' ? null : products.find(p => p.product_id === mvPid) ?? null;
   const mvAvail = mvProd ? (stockByLoc[mvFrom]?.[mvProd.product_id] ?? 0) + (boxByLoc[mvFrom]?.[mvProd.product_id] ?? 0) * (mvProd.pieces_per_box ?? 0) : 0;
+  const mvPer = mvProd ? unitPieces(mvProd, mvUnit) : 1;
+  const mvAvailUnit = mvPer > 0 ? Math.floor(mvAvail / mvPer) : mvAvail;
   async function doMove() {
     if (!mvProd) { showToast('Pick a product', false); return; }
     if (mvFrom === mvTo) { showToast('Pick two different stores', false); return; }
@@ -271,13 +277,14 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
     if (qty <= 0) { showToast('Enter a quantity', false); return; }
     setMvBusy(true);
     try {
+      const pieces = qty * mvPer;
       const srcPcs = stockByLoc[mvFrom]?.[mvProd.product_id] ?? 0;
       const srcBx = boxByLoc[mvFrom]?.[mvProd.product_id] ?? 0;
       const toName = locations.find(l => l.location_id === mvTo)?.location_name ?? '';
       const fromName = locations.find(l => l.location_id === mvFrom)?.location_name ?? '';
-      const ops = buildTransferOps(mvProd, mvFrom, mvTo, qty, srcPcs, srcBx, `POS move: ${fromName} → ${toName}`);
+      const ops = buildTransferOps(mvProd, mvFrom, mvTo, pieces, srcPcs, srcBx, `POS move: ${fromName} → ${toName}`);
       await stockTxn(ops);
-      showToast(`Moved ${qty} ${mvProd.product_name} → ${toName}`, true);
+      showToast(`Moved ${qty} ${unitLabel(mvProd, mvUnit).toLowerCase()}${qty === 1 ? '' : 's'} of ${mvProd.product_name} → ${toName}`, true);
       setMoveOpen(false); refresh();
     } catch (e) { showToast(e instanceof Error ? e.message : 'Move failed', false); }
     finally { setMvBusy(false); }
@@ -413,22 +420,38 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
           <div className="ops-modal" onClick={e => e.stopPropagation()}>
             <div className="mh"><h3>Move stock between stores</h3><button className="x" onClick={() => setMoveOpen(false)}>×</button></div>
             <div className="mb">
-              <div className="ops-field"><label>Product</label>
-                <select value={mvPid} onChange={e => setMvPid(e.target.value === '' ? '' : Number(e.target.value))}>
-                  <option value="">Select product…</option>
-                  {products.filter(p => p.active_status !== false).map(p => <option key={p.product_id} value={p.product_id}>{p.product_name}</option>)}
-                </select>
-              </div>
-              <div className="ops-grid-2">
-                <div className="ops-field"><label>From</label><select value={mvFrom} onChange={e => setMvFrom(Number(e.target.value))}>{locations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}</select></div>
-                <div className="ops-field"><label>To</label><select value={mvTo} onChange={e => setMvTo(Number(e.target.value))}>{locations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}</select></div>
-              </div>
-              <div className="ops-field"><label>Quantity (pieces){mvProd ? ` · ${mvAvail} available at source` : ''}</label>
-                <input type="number" min="1" value={mvQty} onChange={e => setMvQty(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
+              {!mvProd ? (
+                <p style={{ fontSize: 13, color: 'var(--ink-2)', margin: 0 }}>Tap or scan a product first — Move stock then moves that product. Nothing is selected yet.</p>
+              ) : (
+                <>
+                  <div className="ops-field"><label>Product</label><div style={{ fontWeight: 650 }}>{mvProd.product_name}</div></div>
+                  <div className="ops-grid-2">
+                    <div className="ops-field"><label>From</label><div style={{ fontWeight: 600 }}>{locations.find(l => l.location_id === mvFrom)?.location_name ?? '—'}</div></div>
+                    <div className="ops-field"><label>To location</label>
+                      <select value={mvTo} onChange={e => setMvTo(Number(e.target.value))}>
+                        {locations.filter(l => l.location_id !== mvFrom).map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  {(hasPackUnit(mvProd) || hasBulkUnit(mvProd)) && (
+                    <div className="ops-field"><label>Move in</label>
+                      <div className="ops-seg">
+                        <button className={mvUnit === 'piece' ? 'on' : ''} onClick={() => setMvUnit('piece')}>{unitLabel(mvProd, 'piece')}</button>
+                        {hasPackUnit(mvProd) && <button className={mvUnit === 'pack' ? 'on' : ''} onClick={() => setMvUnit('pack')}>{unitLabel(mvProd, 'pack')}</button>}
+                        {hasBulkUnit(mvProd) && <button className={mvUnit === 'box' ? 'on' : ''} onClick={() => setMvUnit('box')}>{unitLabel(mvProd, 'box')}</button>}
+                      </div>
+                    </div>
+                  )}
+                  <div className="ops-field"><label>Quantity ({unitLabel(mvProd, mvUnit).toLowerCase()}s) · {mvAvailUnit} available at {locations.find(l => l.location_id === mvFrom)?.location_name ?? 'source'}</label>
+                    <input type="number" min="1" value={mvQty} onChange={e => setMvQty(e.target.value)} onWheel={e => e.currentTarget.blur()} />
+                    {mvPer > 1 && <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 4 }}>= {(parseInt(mvQty) || 0) * mvPer} pieces</div>}
+                  </div>
+                </>
+              )}
             </div>
             <div className="mf">
               <button className="ops-btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setMoveOpen(false)}>Cancel</button>
-              <button className="ops-btn primary" style={{ flex: 1, justifyContent: 'center' }} disabled={mvBusy} onClick={doMove}>{mvBusy ? 'Moving…' : 'Move stock'}</button>
+              <button className="ops-btn primary" style={{ flex: 1, justifyContent: 'center' }} disabled={mvBusy || !mvProd} onClick={doMove}>{mvBusy ? 'Moving…' : 'Move stock'}</button>
             </div>
           </div>
         </div>
