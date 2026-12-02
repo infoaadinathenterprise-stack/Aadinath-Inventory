@@ -6,6 +6,7 @@ import { STORE_TABS } from '@/lib/types';
 import { localDay } from '@/lib/day';
 import { stockBreakdown } from '@/lib/formatStock';
 import ChipFilter from '../../components/ChipFilter';
+import ScanButton from '../../components/ScanButton';
 
 interface Mov { id: number; product_id: number; from_location_id: number | null; to_location_id: number | null; quantity: number; movement_type: string; reason: string | null; at: string }
 
@@ -107,6 +108,7 @@ export default function History() {
 
       <div className="ops-search">
         <input className="ops-input" placeholder="Search product or reason…" value={search} onChange={e => setSearch(e.target.value)} />
+        <ScanButton onScan={setSearch} />
       </div>
       <ChipFilter items={FILTERS.map(f => ({ v: f, label: f === 'ALL' ? 'All' : TYPES[f]?.label ?? f }))} value={type} onChange={setType} label="Type" />
 

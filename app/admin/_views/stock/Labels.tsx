@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { USER_KEY, type Product } from '@/lib/types';
 import { defaultSellPrice, hasPackUnit, hasBulkUnit } from '@/lib/posSale';
 import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings, savePrinterSettings } from '@/lib/wifiPrint';
+import ScanButton from '../../components/ScanButton';
 
 function Barcode({ value }: { value: string }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -27,9 +28,12 @@ type Printed = Record<number, { by: string | null; at: string }>;
 type Confirm = { title: string; msg: string; yesLabel: string; onYes: () => void };
 
 export default function Labels() {
-  const { products, loading, stockByLoc, boxByLoc } = useProducts();
+  const { products, loading, stockByLoc, boxByLoc, refresh } = useProducts();
   const [search, setSearch] = useState('');
   const [sel, setSel] = useState<Record<number, number>>({});
+  // In-progress edits to a product's pack/box size, keyed by product_id, saved
+  // to the products table on blur/Enter so every stock & sell page sees them.
+  const [sizeDraft, setSizeDraft] = useState<Record<number, string>>({});
   // Which label to print: a plain piece (SKU), a pack (PK:<SKU>) or a box
   // (BOX:<SKU>). Products without that tier fall back to a piece label.
   const [labelType, setLabelType] = useState<'piece' | 'pack' | 'box'>('piece');
@@ -112,6 +116,18 @@ export default function Labels() {
 
   function setCopies(pid: number, n: number) { setSel(s => { const next = { ...s }; if (n <= 0) delete next[pid]; else next[pid] = n; return next; }); }
 
+  // Save the pack/box size for a product so pack/box stickers become printable
+  // and the number shows on every other stock & sell page. For the current
+  // label type: 'pack' writes pcs_per_pack, 'box' writes pieces_per_box.
+  async function saveSize(pid: number, raw: string) {
+    const val = parseInt(raw) || 0;
+    const field = labelType === 'pack' ? 'pcs_per_pack' : 'pieces_per_box';
+    const { error } = await supabase.from('products').update({ [field]: val > 0 ? val : null }).eq('product_id', pid);
+    setSizeDraft(d => { const n = { ...d }; delete n[pid]; return n; });
+    if (error) { setWifiMsg({ text: 'Could not save the size: ' + error.message, ok: false }); return; }
+    refresh();
+  }
+
   // Barcode value + price for a product's label at the selected type. A product
   // without the chosen tier (or without a SKU) falls back to a plain piece label.
   const labelFor = useCallback((p: Product): { value: string; price: number | null } => {
@@ -192,7 +208,12 @@ export default function Labels() {
         {(['piece', 'pack', 'box'] as const).map(t => (
           <button key={t} className={`ops-btn${labelType === t ? ' primary' : ''}`} style={{ textTransform: 'capitalize' }} onClick={() => setLabelType(t)}>{t}</button>
         ))}
-        <span className="labels-type-hint" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · a product without that size prints as a piece.</span>
+        <span className="labels-type-hint" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · {labelType === 'piece' ? 'a product without that size prints as a piece.' : `set a product's ${labelType} size in the table to print its ${labelType} sticker.`}</span>
+      </div>
+
+      <div className="ops-search" style={{ marginBottom: 0, marginTop: 10 }}>
+        <input className="ops-input" placeholder="Search products…" value={search} onChange={e => setSearch(e.target.value)} />
+        <ScanButton onScan={setSearch} />
       </div>
       </div>
 
@@ -209,10 +230,9 @@ export default function Labels() {
       </div>
 
       <div className="print-hide">
-        <div className="ops-search"><input className="ops-input" placeholder="Search products…" value={search} onChange={e => setSearch(e.target.value)} /></div>
         <div className="ops-tablewrap" style={{ marginBottom: 16 }}>
           <table className="ops-table">
-            <thead><tr><th>Product</th><th>SKU</th><th className="num">Price</th><th className="num">In stock</th><th className="num">Copies</th></tr></thead>
+            <thead><tr><th>Product</th><th>SKU</th>{labelType !== 'piece' && <th className="num">{labelType === 'pack' ? 'Pcs/pack' : 'Pcs/box'}</th>}<th className="num">Price</th><th className="num">In stock</th><th className="num">Copies</th></tr></thead>
             <tbody>
               {list.map(p => {
                 const n = sel[p.product_id] ?? 0;
@@ -225,6 +245,23 @@ export default function Labels() {
                         title={`Printed${pr.by ? ' by ' + pr.by : ''} · ${new Date(pr.at).toLocaleString()}`}>✓ Printed{pr.by ? ' · ' + pr.by : ''}</span>}
                     </td>
                     <td style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: p.stock_keeping_unit ? 'var(--ink-2)' : 'var(--ink-3)' }}>{p.stock_keeping_unit || '— no SKU —'}</td>
+                    {labelType !== 'piece' && (() => {
+                      const cur = labelType === 'pack' ? (p.pcs_per_pack ?? 0) : (p.pieces_per_box ?? 0);
+                      const draft = sizeDraft[p.product_id];
+                      const shown = draft != null ? draft : (cur > 0 ? String(cur) : '');
+                      return (
+                        <td className="num">
+                          <input type="number" min="0" value={shown} placeholder="—"
+                            onChange={e => setSizeDraft(d => ({ ...d, [p.product_id]: e.target.value }))}
+                            onFocus={e => e.currentTarget.select()}
+                            onBlur={e => { if ((parseInt(e.target.value) || 0) !== cur) saveSize(p.product_id, e.target.value); else setSizeDraft(d => { const n = { ...d }; delete n[p.product_id]; return n; }); }}
+                            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                            onWheel={e => e.currentTarget.blur()}
+                            title={labelType === 'pack' ? 'Pieces in one pack — saved to the product so its pack sticker can print' : 'Pieces in one box — saved to the product so its box sticker can print'}
+                            style={{ width: 62, height: 28, textAlign: 'center', border: cur > 0 ? '1px solid var(--line)' : '1px solid var(--amber)', borderRadius: 8, padding: '4px 6px', fontFamily: 'inherit' }} />
+                        </td>
+                      );
+                    })()}
                     <td className="num mono">{p.selling_price != null ? fmtKsh(p.selling_price) : '—'}</td>
                     <td className="num">
                       {(() => {
@@ -247,7 +284,7 @@ export default function Labels() {
                     <td className="num">
                       <div className="ops-stepper" style={{ justifyContent: 'flex-end' }}>
                         <button style={{ width: 28, height: 28 }} onClick={() => setCopies(p.product_id, n - 1)}>−</button>
-                        <input style={{ width: 48, height: 28, margin: 0 }} type="number" min="0" value={n} onChange={e => setCopies(p.product_id, parseInt(e.target.value) || 0)} onWheel={e => e.currentTarget.blur()} />
+                        <input style={{ width: 48, height: 28, margin: 0 }} type="number" min="0" value={n || ''} placeholder="0" onFocus={e => e.currentTarget.select()} onChange={e => setCopies(p.product_id, parseInt(e.target.value) || 0)} onWheel={e => e.currentTarget.blur()} />
                         <button style={{ width: 28, height: 28 }} onClick={() => setCopies(p.product_id, n + 1)}>+</button>
                       </div>
                     </td>

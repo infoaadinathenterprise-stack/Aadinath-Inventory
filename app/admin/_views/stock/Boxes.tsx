@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { stockTxn, voidBox } from '@/lib/stockActions';
 import { buildAddOps } from '@/lib/stockAdjust';
+import ScanButton from '../../components/ScanButton';
 
 interface Box { box_id: number; location_id: number | null; status: string; created_at: string }
 interface Item { id: number; box_id: number; product_id: number; pcs: number }
@@ -139,7 +140,7 @@ export default function Boxes() {
         <div><h2 style={{ fontSize: 17 }}>Active boxes</h2><p>{boxes.length} sealed/open · a box can hold several products</p></div>
         {boxes.length > 0 && <button className="ops-btn" onClick={() => { setPrintIds(boxes.map(b => b.box_id)); setTimeout(() => window.print(), 80); }}>Print all stickers</button>}
       </div>
-      <div className="ops-search print-hide"><input className="ops-input" placeholder="Search by box number or product…" value={search} onChange={e => setSearch(e.target.value)} /></div>
+      <div className="ops-search print-hide"><input className="ops-input" placeholder="Search by box number or product…" value={search} onChange={e => setSearch(e.target.value)} /><ScanButton onScan={setSearch} /></div>
 
       <div className="print-hide">
         {loading ? <div className="ops-spin" /> : visibleBoxes.length === 0 ? <div className="ops-card"><div className="ops-empty">No active boxes.</div></div> : (

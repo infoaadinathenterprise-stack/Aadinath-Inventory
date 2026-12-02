@@ -9,6 +9,7 @@ import RunHead from '../../_ui/RunHead';
 import AdjustModal from './AdjustModal';
 import ProductForm from './ProductForm';
 import ChipFilter from '../../components/ChipFilter';
+import ScanButton from '../../components/ScanButton';
 
 const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 type StockFilter = 'all' | 'in' | 'out';
@@ -58,6 +59,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
 
       <div className="ops-search">
         <input className="ops-input" placeholder="Search name, brand, model or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
+        <ScanButton onScan={setSearch} />
         <div className="ops-seg" style={{ width: 230 }}>
           {(['all', 'in', 'out'] as StockFilter[]).map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'in' ? 'In stock' : 'Out'}</button>)}
         </div>
