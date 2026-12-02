@@ -39,6 +39,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const [mvTo, setMvTo] = useState(0);
   const [mvQty, setMvQty] = useState('1');
   const [mvUnit, setMvUnit] = useState<PosUnit>('piece');
+  const [mvSearch, setMvSearch] = useState('');
   const [mvBusy, setMvBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [boxPick, setBoxPick] = useState<{ boxId: number; items: { product_id: number; pcs: number }[] } | null>(null);
@@ -258,18 +259,22 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   }
 
   function openMove() {
-    // Auto-pick the product you're working with — the last one added/scanned to
-    // the cart — so there's no product dropdown to hunt through.
-    const active = cart.length ? cart[cart.length - 1].product.product_id : '';
+    // Move stock is independent of the sale cart: you pick the product right in
+    // the dialog (search or scan), so nothing is ever added to the cart.
     const other = locations.find(l => l.location_id !== locationId);
     setMvFrom(locationId);
     setMvTo(other?.location_id ?? locationId);
-    setMvPid(active); setMvUnit('piece'); setMvQty('1'); setMoveOpen(true);
+    setMvPid(''); setMvSearch(''); setMvUnit('piece'); setMvQty('1'); setMoveOpen(true);
   }
   const mvProd = mvPid === '' ? null : products.find(p => p.product_id === mvPid) ?? null;
   const mvAvail = mvProd ? (stockByLoc[mvFrom]?.[mvProd.product_id] ?? 0) + (boxByLoc[mvFrom]?.[mvProd.product_id] ?? 0) * (mvProd.pieces_per_box ?? 0) : 0;
   const mvPer = mvProd ? unitPieces(mvProd, mvUnit) : 1;
   const mvAvailUnit = mvPer > 0 ? Math.floor(mvAvail / mvPer) : mvAvail;
+  const mvMatches = useMemo(() => {
+    const q = mvSearch.trim().toLowerCase();
+    if (!q) return [];
+    return products.filter(p => p.active_status !== false && [p.product_name, p.stock_keeping_unit, p.brand, p.model].filter(Boolean).join(' ').toLowerCase().includes(q)).slice(0, 12);
+  }, [products, mvSearch]);
   async function doMove() {
     if (!mvProd) { showToast('Pick a product', false); return; }
     if (mvFrom === mvTo) { showToast('Pick two different stores', false); return; }
@@ -420,11 +425,35 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
           <div className="ops-modal" onClick={e => e.stopPropagation()}>
             <div className="mh"><h3>Move stock between stores</h3><button className="x" onClick={() => setMoveOpen(false)}>×</button></div>
             <div className="mb">
-              {!mvProd ? (
-                <p style={{ fontSize: 13, color: 'var(--ink-2)', margin: 0 }}>Tap or scan a product first — Move stock then moves that product. Nothing is selected yet.</p>
-              ) : (
+              <div className="ops-field">
+                <label>Product</label>
+                {mvProd ? (
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <div style={{ fontWeight: 650, flex: 1, minWidth: 0 }}>{mvProd.product_name}</div>
+                    <button className="ops-btn" onClick={() => { setMvPid(''); setMvSearch(''); }}>Change</button>
+                  </div>
+                ) : (
+                  <>
+                    <input className="ops-input" autoFocus placeholder="Search or scan a product…" value={mvSearch}
+                      onChange={e => setMvSearch(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter' && mvMatches[0]) { setMvPid(mvMatches[0].product_id); setMvSearch(''); } }} />
+                    {mvSearch.trim() && (
+                      <div style={{ maxHeight: 210, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8, marginTop: 6 }}>
+                        {mvMatches.length === 0 ? <div className="ops-empty" style={{ padding: 10 }}>No product matches.</div> :
+                          mvMatches.map(p => (
+                            <button key={p.product_id} onClick={() => { setMvPid(p.product_id); setMvSearch(''); }}
+                              style={{ display: 'block', width: '100%', textAlign: 'left', border: 0, borderBottom: '1px solid var(--line-2)', background: 'none', padding: '9px 11px', cursor: 'pointer', font: 'inherit' }}>
+                              <span style={{ fontWeight: 600 }}>{p.product_name}</span>
+                              {p.stock_keeping_unit ? <span style={{ color: 'var(--ink-3)', fontSize: 12 }}> · {p.stock_keeping_unit}</span> : null}
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+              {mvProd && (
                 <>
-                  <div className="ops-field"><label>Product</label><div style={{ fontWeight: 650 }}>{mvProd.product_name}</div></div>
                   <div className="ops-grid-2">
                     <div className="ops-field"><label>From</label><div style={{ fontWeight: 600 }}>{locations.find(l => l.location_id === mvFrom)?.location_name ?? '—'}</div></div>
                     <div className="ops-field"><label>To location</label>
