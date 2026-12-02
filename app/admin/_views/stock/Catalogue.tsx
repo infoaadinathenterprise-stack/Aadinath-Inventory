@@ -134,7 +134,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
       )}
 
       {adjust && <AdjustModal product={adjust.product} locations={locations} stockByLoc={stockByLoc} boxByLoc={boxByLoc} defaultLocationId={adjust.locationId} defaultMode={adjust.mode} defaultUnit={adjust.unit} onClose={() => setAdjust(null)} onDone={done} />}
-      {edit && <ProductForm editing={edit.product} products={products} locations={locations} onClose={() => setEdit(null)} onSaved={done} />}
+      {edit && <ProductForm editing={edit.product} products={products} locations={locations} stockByLoc={stockByLoc} onClose={() => setEdit(null)} onSaved={done} />}
       {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}
     </>
   );

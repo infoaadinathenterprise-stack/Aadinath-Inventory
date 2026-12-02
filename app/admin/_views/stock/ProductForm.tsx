@@ -1,10 +1,13 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { stockTxn, type StockOp } from '@/lib/stockActions';
 import { storableImageUrl } from '@/lib/productImageStore';
 import { DEFAULT_COMPANY_ID, type Product, type LocationInfo } from '@/lib/types';
+import { buildAddOps } from '@/lib/stockAdjust';
+import { savedBoxBarcode } from '@/lib/boxBarcode';
+import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings } from '@/lib/wifiPrint';
 
 function errMsg(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -18,9 +21,9 @@ function genSKU(type: string, brand: string, id: number): string {
 }
 
 export default function ProductForm({
-  editing, products, locations, onClose, onSaved,
+  editing, products, locations, stockByLoc, onClose, onSaved,
 }: {
-  editing: Product | null; products: Product[]; locations: LocationInfo[]; onClose: () => void; onSaved: (msg: string) => void;
+  editing: Product | null; products: Product[]; locations: LocationInfo[]; stockByLoc: Record<number, Record<number, number>>; onClose: () => void; onSaved: (msg: string) => void;
 }) {
   const [name, setName] = useState(editing?.product_name ?? '');
   const [type, setType] = useState(editing?.type ?? '');
@@ -42,6 +45,19 @@ export default function ProductForm({
   const [err, setErr] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Optional: physical packs/boxes to create as saved records with scannable BX
+  // labels (the same records Stock → Boxes makes). Created right after the
+  // product is saved, so a brand-new product can be set up and labelled in one go.
+  const [showGroups, setShowGroups] = useState(false);
+  const [grpMode, setGrpMode] = useState<'box' | 'pack'>('pack');
+  const [grpLoc, setGrpLoc] = useState(locations[0]?.location_id ?? 1);
+  const [grpRows, setGrpRows] = useState<{ key: number; pcs: string }[]>([{ key: 1, pcs: '' }]);
+  const [grpPrice, setGrpPrice] = useState('');
+  const [grpAddStock, setGrpAddStock] = useState(false);
+  const grpKey = useRef(2);
+  const [printer, setPrinter] = useState({ ip: '', port: '9100', preset: '40x30' });
+  useEffect(() => { loadPrinterSettings().then(s => setPrinter(p => ({ ...p, ip: s.printerIp, port: s.printerPort }))); }, []);
+
   const isBox = unitType === 'box';
   // When both pack figures are set, one box = pcs/pack × packs/box pieces, and
   // that product becomes pieces_per_box (overriding the manual field above).
@@ -49,6 +65,57 @@ export default function ProductForm({
   const acTypes = Array.from(new Set(products.map(p => p.type).filter(Boolean))).sort() as string[];
   const acBrands = Array.from(new Set(products.map(p => p.brand).filter(Boolean))).sort() as string[];
   const dup = !editing && name.trim() && products.find(p => p.product_name.trim().toLowerCase() === name.trim().toLowerCase());
+
+  // ── Packs & boxes to create (optional) ──────────────────────────────────────
+  const isPackGrp = grpMode === 'pack';
+  const grpCounts = grpRows.map(r => parseInt(r.pcs) || 0).filter(n => n > 0);
+  // Default pack price = the pack price typed above, else selling × pcs/pack.
+  const grpDefPack = packPrice.trim()
+    ? (parseFloat(packPrice) || null)
+    : (sell.trim() && (parseInt(pcsPerPack) || 0) > 0 ? (parseFloat(sell) || 0) * (parseInt(pcsPerPack) || 0) : null);
+  const grpPackPrice = isPackGrp ? (grpPrice.trim() ? (parseFloat(grpPrice) || 0) : grpDefPack) : null;
+  function setGrpRow(key: number, pcs: string) { setGrpRows(rs => rs.map(r => r.key === key ? { ...r, pcs } : r)); }
+  function addGrpRow() { setGrpRows(rs => [...rs, { key: grpKey.current++, pcs: '' }]); }
+  function rmGrpRow(key: number) { setGrpRows(rs => rs.length === 1 ? rs : rs.filter(r => r.key !== key)); }
+
+  // Loose pieces free to pack/box up at a location = stock quantity minus pieces
+  // already committed to active boxes (keeps SUM(box_items) ≤ quantity, 30_box_items).
+  async function looseAt(productId: number, locId: number): Promise<number> {
+    const quantity = stockByLoc[locId]?.[productId] ?? 0;
+    const { data: boxesHere } = await supabase.from('product_boxes').select('box_id').eq('product_id', productId).eq('location_id', locId).in('status', ['sealed', 'open']);
+    const ids = (boxesHere ?? []).map(b => (b as { box_id: number }).box_id);
+    if (!ids.length) return quantity;
+    const { data: bi } = await supabase.from('box_items').select('pcs').eq('product_id', productId).in('box_id', ids);
+    return quantity - (bi ?? []).reduce((s, r) => s + ((r as { pcs: number }).pcs || 0), 0);
+  }
+
+  // Create the saved pack/box records, then print their BX labels. Returns a
+  // short note for the success toast; never throws on a printer problem.
+  async function createGroups(prod: Product): Promise<string> {
+    const addStock = editing ? grpAddStock : true;  // a brand-new product's pieces always arrive with it
+    const boxIds: number[] = [];
+    for (const pcs of grpCounts) {
+      const { data: box, error: be } = await supabase.from('product_boxes')
+        .insert({ location_id: grpLoc, status: 'sealed', product_id: prod.product_id, pcs, kind: grpMode, unit_price: isPackGrp ? grpPackPrice : null }).select('box_id').single();
+      if (be || !box) throw be ?? new Error(`Could not create the ${grpMode}`);
+      const boxId = (box as { box_id: number }).box_id;
+      const { error: ie } = await supabase.from('box_items').insert({ box_id: boxId, product_id: prod.product_id, pcs });
+      if (ie) throw ie;
+      if (addStock) { const addOps = buildAddOps(prod, grpLoc, pcs, `${isPackGrp ? 'Packed' : 'Boxed'} into BX${boxId}`); if (addOps.length) await stockTxn(addOps); }
+      boxIds.push(boxId);
+    }
+    const word = boxIds.length === 1 ? (isPackGrp ? 'pack' : 'box') : (isPackGrp ? 'packs' : 'boxes');
+    try {
+      const items = boxIds.map(id => ({ product: prod, copies: 1, barcodeValue: savedBoxBarcode(id) }));
+      const pr = LABEL_PRESETS.find(p => p.key === printer.preset) ?? LABEL_PRESETS[0];
+      const jobs = await buildLabelJobs(items, pr.widthMm, pr.heightMm);
+      const jobId = await queuePrintJob(jobs, printer.ip, parseInt(printer.port) || 9100);
+      await waitForPrintJob(jobId);
+      return ` · created ${boxIds.length} ${word}, sent to printer ✓`;
+    } catch {
+      return ` · created ${boxIds.length} ${word} (BX${boxIds.join(', BX')}) — reprint from Stock → Boxes`;
+    }
+  }
 
   function pickImage(file: File) {
     if (!file.type.startsWith('image/')) { setErr('Pick an image file'); return; }
@@ -73,6 +140,8 @@ export default function ProductForm({
   async function save() {
     if (!name.trim()) { setErr('Product name is required'); return; }
     if (dup) { setErr('A product with this name already exists'); return; }
+    const makingGroups = grpCounts.length > 0;
+    if (makingGroups && isPackGrp && (grpPackPrice == null || grpPackPrice <= 0)) { setErr('Set a pack price for the packs (blank uses the Pack price above).'); return; }
     setSaving(true); setErr('');
     const payload: Record<string, unknown> = {
       product_name: name.trim(), type: type.trim() || null, brand: brand.trim() || null, model: model.trim() || null,
@@ -88,14 +157,21 @@ export default function ProductForm({
     };
     try {
       payload.image_url = await storableImageUrl(image);
-      let pid: number;
+      let prod: Product;
       if (editing) {
+        // Carving from existing loose stock: check it's there before writing anything.
+        if (makingGroups && !grpAddStock) {
+          const loose = await looseAt(editing.product_id, grpLoc);
+          const totalPcs = grpCounts.reduce((s, n) => s + n, 0);
+          if (totalPcs > loose) { setErr(`Only ${loose} loose piece${loose === 1 ? '' : 's'} at that location to ${isPackGrp ? 'pack' : 'box'} up — tick “new goods” if these are arriving stock.`); setSaving(false); return; }
+        }
         const { error } = await supabase.from('products').update(payload).eq('product_id', editing.product_id);
-        if (error) throw error; pid = editing.product_id;
+        if (error) throw error;
+        prod = { ...editing, product_name: name.trim() };
       } else {
         const { data, error } = await supabase.from('products').insert({ ...payload, stock_keeping_unit: null }).select('product_id').single();
         if (error || !data) throw error ?? new Error('No product returned');
-        pid = (data as { product_id: number }).product_id;
+        const pid = (data as { product_id: number }).product_id;
         const sku = genSKU(type.trim(), brand.trim(), pid);
         if (sku) await supabase.from('products').update({ stock_keeping_unit: sku }).eq('product_id', pid);
         // Initial stock per location
@@ -108,8 +184,10 @@ export default function ProductForm({
           ops.push({ product_id: pid, location_id: l.location_id, company_id: DEFAULT_COMPANY_ID, dq, db, mov_type: 'ADJUSTMENT_IN', mov_qty: isBox ? n * (parseInt(ppb) || 1) : n, mov_from: null, mov_to: l.location_id, reason: 'Initial stock' });
         }
         if (ops.length) await stockTxn(ops);
+        prod = { product_id: pid, product_name: name.trim(), stock_keeping_unit: sku || null } as Product;
       }
-      onSaved(editing ? 'Product updated' : 'Product added');
+      const grpMsg = makingGroups ? await createGroups(prod) : '';
+      onSaved((editing ? 'Product updated' : 'Product added') + grpMsg);
     } catch (e) { setErr('Error: ' + errMsg(e)); setSaving(false); }
   }
 
@@ -184,6 +262,43 @@ export default function ProductForm({
               ))}
             </div>
           )}
+          <div style={{ borderTop: '1px solid var(--line)', marginTop: 12, paddingTop: 12 }}>
+            <button type="button" className="ops-btn" style={{ width: '100%', justifyContent: 'space-between' }} onClick={() => setShowGroups(s => !s)} aria-expanded={showGroups}>
+              <span>📦 Packs &amp; boxes {grpCounts.length > 0 ? `(${grpCounts.length} to make)` : '(optional)'}</span>
+              <span>{showGroups ? '▲' : '▾'}</span>
+            </button>
+            {showGroups && (
+              <div className="ops-card" style={{ padding: 12, marginTop: 8, marginBottom: 0 }}>
+                <div className="ops-seg" style={{ marginBottom: 10 }}>
+                  {(['box', 'pack'] as const).map(m => <button key={m} type="button" className={grpMode === m ? 'on' : ''} style={{ textTransform: 'capitalize' }} onClick={() => setGrpMode(m)}>{m}</button>)}
+                </div>
+                <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '0 0 10' }}>
+                  {isPackGrp
+                    ? <>Each becomes a saved <b>pack</b> with a scannable <code>BX</code> label that sells the whole pack at the pack price.</>
+                    : <>Each becomes a saved <b>box</b> (e.g. the 5 left over from a box of 20) with a scannable <code>BX</code> label that sells at the piece price.</>}
+                </p>
+                <div className="ops-grid-2">
+                  <div className="ops-field"><label>Location</label><select value={grpLoc} onChange={e => setGrpLoc(Number(e.target.value))}>{locations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_name}</option>)}</select></div>
+                  {isPackGrp && <div className="ops-field"><label>Pack price (Ksh)</label><input type="number" min="0" value={grpPrice} placeholder={grpDefPack != null ? String(grpDefPack) : 'price per pack'} onFocus={e => e.currentTarget.select()} onChange={e => setGrpPrice(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>}
+                </div>
+                <label className="ops-lbl" style={{ textTransform: 'capitalize' }}>{isPackGrp ? 'Packs' : 'Boxes'} to make <span style={{ fontWeight: 400, color: 'var(--ink-3)' }}>(pieces in each)</span></label>
+                {grpRows.map(r => (
+                  <div key={r.key} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                    <input type="number" min="1" value={r.pcs} placeholder="pcs" onFocus={e => e.currentTarget.select()} onChange={e => setGrpRow(r.key, e.target.value)} onWheel={e => e.currentTarget.blur()} style={{ flex: 1, border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', fontFamily: 'inherit' }} />
+                    {grpRows.length > 1 && <button type="button" className="cx" onClick={() => rmGrpRow(r.key)} aria-label="Remove">×</button>}
+                  </div>
+                ))}
+                <button type="button" className="ops-btn" onClick={addGrpRow} style={{ marginTop: 2 }}>+ Another {isPackGrp ? 'pack' : 'box'}</button>
+                {editing ? (
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer', margin: '12px 0 0' }}>
+                    <input type="checkbox" checked={grpAddStock} onChange={e => setGrpAddStock(e.target.checked)} /> These are new goods — add the pieces to stock
+                  </label>
+                ) : (
+                  <p style={{ fontSize: 11.5, color: 'var(--ink-3)', margin: '12px 0 0' }}>The pieces in these {isPackGrp ? 'packs' : 'boxes'} are added to the new product’s stock. They print and save when you add the product.</p>
+                )}
+              </div>
+            )}
+          </div>
           {editing && <button className="ops-mini no" style={{ marginTop: 4 }} onClick={del} disabled={saving}>Delete product</button>}
           {err && <p style={{ color: 'var(--red)', fontSize: 13, marginTop: 8 }}>{err}</p>}
         </div>
