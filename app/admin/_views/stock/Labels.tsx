@@ -27,15 +27,18 @@ const PER_PAGE = 24;
 type Printed = Record<number, { by: string | null; at: string }>;
 type Confirm = { title: string; msg: string; yesLabel: string; onYes: () => void };
 type PrintTier = 'piece' | 'pack' | 'box';
+// Copies to print of each sticker type, per product. piece → SKU, pack → PK:SKU,
+// box → BOX:SKU. Each product picks its own mix, so a pack and a box can carry
+// different sizes/prices per product and still print together in one batch.
+type Copies = { piece: number; pack: number; box: number };
 type LabelInstance = { product: Product; tier: PrintTier };
+
+const EMPTY: Copies = { piece: 0, pack: 0, box: 0 };
 
 export default function Labels() {
   const { products, loading, stockByLoc, boxByLoc } = useProducts();
   const [search, setSearch] = useState('');
-  const [sel, setSel] = useState<Record<number, number>>({});
-  // Which label to print: a plain piece (SKU), a pack (PK:<SKU>) or a box
-  // (BOX:<SKU>). Products without that tier fall back to a piece label.
-  const [labelType, setLabelType] = useState<'piece' | 'pack' | 'box' | 'all'>('piece');
+  const [sel, setSel] = useState<Record<number, Copies>>({});
   // WiFi printing
   const [preset, setPreset] = useState<string>('40x30');
   const [printerIp, setPrinterIp] = useState('');
@@ -105,38 +108,44 @@ export default function Labels() {
     return active.filter(p => !q || p.product_name.toLowerCase().includes(q) || (p.stock_keeping_unit ?? '').toLowerCase().includes(q));
   }, [active, search]);
 
-  // Which sticker tiers to print for a product. 'all' prints every tier it has
-  // (piece always; pack / box when their size is set); a single type falls back
-  // to a piece label when the product lacks that tier.
-  const tiersFor = useCallback((p: Product): PrintTier[] => {
-    if (labelType === 'all') {
-      const t: PrintTier[] = ['piece'];
-      if (hasPackUnit(p)) t.push('pack');
-      if (hasBulkUnit(p)) t.push('box');
-      return t;
-    }
-    if (labelType === 'pack') return [hasPackUnit(p) ? 'pack' : 'piece'];
-    if (labelType === 'box') return [hasBulkUnit(p) ? 'box' : 'piece'];
-    return ['piece'];
-  }, [labelType]);
+  // The sticker tiers a product can print: piece always; pack / box only when
+  // that size is set in Catalogue → Edit (so a product without a pack/box size
+  // never offers that sticker).
+  const tiersOf = useCallback((p: Product): PrintTier[] => {
+    const t: PrintTier[] = ['piece'];
+    if (hasPackUnit(p)) t.push('pack');
+    if (hasBulkUnit(p)) t.push('box');
+    return t;
+  }, []);
 
   const instances: LabelInstance[] = useMemo(() => {
     const out: LabelInstance[] = [];
     for (const p of active) {
-      const n = sel[p.product_id] ?? 0;
-      if (n <= 0) continue;
-      for (const tier of tiersFor(p)) for (let i = 0; i < n; i++) out.push({ product: p, tier });
+      const c = sel[p.product_id];
+      if (!c) continue;
+      for (const tier of tiersOf(p)) { const n = c[tier]; for (let i = 0; i < n; i++) out.push({ product: p, tier }); }
     }
     return out;
-  }, [active, sel, tiersFor]);
+  }, [active, sel, tiersOf]);
   const pages = useMemo(() => { const ps: LabelInstance[][] = []; for (let i = 0; i < instances.length; i += PER_PAGE) ps.push(instances.slice(i, i + PER_PAGE)); return ps; }, [instances]);
   const totalLabels = instances.length;
   const printedCount = Object.keys(printed).length;
 
-  function setCopies(pid: number, n: number) { setSel(s => { const next = { ...s }; if (n <= 0) delete next[pid]; else next[pid] = n; return next; }); }
+  // Set how many of one sticker tier to print for a product. Dropping every tier
+  // to zero removes the product from the selection.
+  function setCopies(pid: number, tier: PrintTier, n: number) {
+    setSel(s => {
+      const cur = s[pid] ?? EMPTY;
+      const next: Copies = { ...cur, [tier]: Math.max(0, n) };
+      const out = { ...s };
+      if (next.piece <= 0 && next.pack <= 0 && next.box <= 0) delete out[pid];
+      else out[pid] = next;
+      return out;
+    });
+  }
 
-  // Barcode value + price for a product's label at a given tier. tiersFor has
-  // already confirmed the product has that tier. No SKU → a NO-SKU label.
+  // Barcode value + price for a product's label at a given tier. No SKU → a
+  // NO-SKU label. Pack/box carry that product's own pack/box price.
   const labelFor = useCallback((p: Product, tier: PrintTier): { value: string; price: number | null } => {
     const sku = (p.stock_keeping_unit ?? '').trim();
     if (sku && tier === 'pack') return { value: `PK:${sku}`, price: defaultSellPrice(p, 'pack') };
@@ -154,7 +163,7 @@ export default function Labels() {
     return { loose, boxes, perBox, boxPcs: boxes * perBox, total: loose + boxes * perBox };
   }, [stockByLoc, boxByLoc]);
 
-  // A4 sheet print (browser). Marks the printed products and unchecks them.
+  // A4 sheet print (browser). Marks the printed products and clears them.
   function printSheet() {
     const ids = Object.keys(sel).map(Number);
     if (ids.length === 0) return;
@@ -169,8 +178,9 @@ export default function Labels() {
     const items: { product: Product; copies: number; barcodeValue: string }[] = [];
     for (const id of ids) {
       const product = active.find(p => p.product_id === id);
-      if (!product) continue;
-      for (const tier of tiersFor(product)) { const value = labelFor(product, tier).value; if (value) items.push({ product, copies: sel[id], barcodeValue: value }); }
+      const c = sel[id];
+      if (!product || !c) continue;
+      for (const tier of tiersOf(product)) { const n = c[tier]; if (n <= 0) continue; const value = labelFor(product, tier).value; if (value) items.push({ product, copies: n, barcodeValue: value }); }
     }
     if (items.length === 0) return;
     const pr = LABEL_PRESETS.find(p => p.key === preset) ?? LABEL_PRESETS[0];
@@ -183,21 +193,37 @@ export default function Labels() {
       setWifiMsg({ text: `Sent ${count} label${count === 1 ? '' : 's'} — waiting for the printer…`, ok: true });
       const res = await waitForPrintJob(jobId);
       if (res?.status === 'done') {
-        // Really printed now → mark for every device and uncheck.
+        // Really printed now → mark for every device and clear.
         await markPrinted(ids);
         setSel(s => { const n = { ...s }; for (const id of ids) delete n[id]; return n; });
-        setWifiMsg({ text: `Printed ${count} label${count === 1 ? '' : 's'} ✓ — unchecked`, ok: true });
+        setWifiMsg({ text: `Printed ${count} label${count === 1 ? '' : 's'} ✓ — cleared`, ok: true });
       }
       else if (res?.status === 'failed') setWifiMsg({ text: `Printer error: ${res.message ?? 'failed'}`, ok: false });
       else setWifiMsg({ text: 'Queued — the printer PC has not reported back yet. Check the relay.', ok: false });
     } catch (e) { setWifiMsg({ text: e instanceof Error ? e.message : 'Could not send to printer', ok: false }); }
     finally { setSending(false); }
-  }, [sel, active, preset, printerIp, printerPort, markPrinted, labelFor, tiersFor]);
+  }, [sel, active, preset, printerIp, printerPort, markPrinted, labelFor, tiersOf]);
 
   function sendWifi() {
     const ids = Object.keys(sel).map(Number);
     if (ids.length === 0) return;
     withReprintCheck(ids, () => { runWifi(ids); });
+  }
+
+  // One sticker-tier stepper cell. Disabled (—) when the product has no size for
+  // that tier; the tooltip points to where to set it.
+  function tierCell(p: Product, tier: PrintTier, enabled: boolean) {
+    if (!enabled) return <td className="num"><span style={{ fontSize: 11, color: 'var(--ink-3)' }} title={`Set this product's ${tier} size in Catalogue → Edit to print its ${tier} sticker`}>—</span></td>;
+    const n = (sel[p.product_id] ?? EMPTY)[tier];
+    return (
+      <td className="num">
+        <div className="ops-stepper" style={{ justifyContent: 'flex-end' }}>
+          <button style={{ width: 26, height: 26 }} onClick={() => setCopies(p.product_id, tier, n - 1)}>−</button>
+          <input style={{ width: 42, height: 26, margin: 0 }} type="number" min="0" value={n || ''} placeholder="0" onFocus={e => e.currentTarget.select()} onChange={e => setCopies(p.product_id, tier, parseInt(e.target.value) || 0)} onWheel={e => e.currentTarget.blur()} />
+          <button style={{ width: 26, height: 26 }} onClick={() => setCopies(p.product_id, tier, n + 1)}>+</button>
+        </div>
+      </td>
+    );
   }
 
   if (loading && products.length === 0) return <div className="ops-spin" />;
@@ -215,12 +241,10 @@ export default function Labels() {
         </div>
       </div>
 
-      <div className="ops-card" style={{ marginBottom: 0, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-2)' }}>Label type</span>
-        {(['piece', 'pack', 'box', 'all'] as const).map(t => (
-          <button key={t} className={`ops-btn${labelType === t ? ' primary' : ''}`} style={{ textTransform: 'capitalize' }} onClick={() => setLabelType(t)}>{t}</button>
-        ))}
-        <span className="labels-type-hint" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · {labelType === 'piece' ? 'a product without that size prints as a piece.' : labelType === 'all' ? 'All prints every sticker a product has — piece, plus pack / box where a size is set.' : `set a product's ${labelType} size in Catalogue → Edit to print its ${labelType} sticker.`}{labelType === 'box' || labelType === 'all' || labelType === 'pack' ? ' Odd count (e.g. 5 left over)? Make a pack/box in Catalogue → Edit.' : ''}</span>
+      <div className="ops-card" style={{ marginBottom: 0, padding: '10px 14px' }}>
+        <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
+          For each product set how many <b>Pcs</b>, <b>Pack</b> or <b>Box</b> stickers to print — tap a stock figure to fill that column. A pack sticker scans as <code>PK:SKU</code> and a box as <code>BOX:SKU</code>, each selling at that product&rsquo;s own pack / box price. Set a product&rsquo;s pack / box size &amp; price in Catalogue → Edit.
+        </span>
       </div>
 
       <div className="ops-search" style={{ marginBottom: 0, marginTop: 10 }}>
@@ -246,55 +270,41 @@ export default function Labels() {
       <div className="print-hide">
         <div className="ops-tablewrap" style={{ marginBottom: 16 }}>
           <table className="ops-table">
-            <thead><tr><th>Product</th><th>SKU</th>{(labelType === 'pack' || labelType === 'box') && <th className="num">{labelType === 'pack' ? 'Pcs/pack' : 'Pcs/box'}</th>}<th className="num">Price</th><th className="num">In stock</th><th className="num">Copies</th></tr></thead>
+            <thead><tr><th>Product</th><th>SKU</th><th className="num">In stock</th><th className="num">Pcs</th><th className="num">Pack</th><th className="num">Box</th></tr></thead>
             <tbody>
               {list.map(p => {
-                const n = sel[p.product_id] ?? 0;
+                const c = sel[p.product_id];
+                const anySel = !!c && (c.piece > 0 || c.pack > 0 || c.box > 0);
                 const pr = printed[p.product_id];
+                const canPack = hasPackUnit(p);
+                const canBox = hasBulkUnit(p);
+                const s = stockOf(p.product_id, p.pieces_per_box);
+                const perPack = p.pcs_per_pack || 0;
+                const packs = perPack > 0 ? Math.floor(s.loose / perPack) : 0;
+                const fill: CSSProperties = { background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--teal)', font: 'inherit' };
+                const dot = <span style={{ color: 'var(--ink-3)' }}> · </span>;
                 return (
-                  <tr key={p.product_id} style={n > 0 ? { background: 'var(--teal-50)' } : undefined}>
+                  <tr key={p.product_id} style={anySel ? { background: 'var(--teal-50)' } : undefined}>
                     <td style={{ fontWeight: 600 }}>
                       {p.product_name}
                       {pr && <span className="ops-tag green" style={{ marginLeft: 8, fontSize: 10, verticalAlign: 'middle' }}
                         title={`Printed${pr.by ? ' by ' + pr.by : ''} · ${new Date(pr.at).toLocaleString()}`}>✓ Printed{pr.by ? ' · ' + pr.by : ''}</span>}
                     </td>
                     <td style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: p.stock_keeping_unit ? 'var(--ink-2)' : 'var(--ink-3)' }}>{p.stock_keeping_unit || '— no SKU —'}</td>
-                    {(labelType === 'pack' || labelType === 'box') && (() => {
-                      const cur = labelType === 'pack' ? (p.pcs_per_pack ?? 0) : (p.pieces_per_box ?? 0);
-                      return (
-                        <td className="num">
-                          {cur > 0
-                            ? <span className="mono">{cur}</span>
-                            : <span style={{ fontSize: 11, color: 'var(--amber)' }} title={`Set this product's ${labelType} size in Catalogue → Edit to print its ${labelType} sticker`}>— set in Edit —</span>}
-                        </td>
-                      );
-                    })()}
-                    <td className="num mono">{p.selling_price != null ? fmtKsh(p.selling_price) : '—'}</td>
                     <td className="num">
-                      {(() => {
-                        const s = stockOf(p.product_id, p.pieces_per_box);
-                        const perPack = p.pcs_per_pack || 0;
-                        const packs = perPack > 0 ? Math.floor(s.loose / perPack) : 0;
-                        const fill: CSSProperties = { background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--teal)', font: 'inherit' };
-                        return (
-                          <div style={{ fontSize: 12, lineHeight: 1.45, textAlign: 'right' }}>
-                            <button style={{ ...fill, fontWeight: 700 }} title="Set copies to every piece in stock" onClick={() => setCopies(p.product_id, s.total)}>{s.total} pcs</button>
-                            <div style={{ color: 'var(--ink-3)', fontSize: 11 }}>
-                              <button style={fill} title="Set copies to the loose pieces" onClick={() => setCopies(p.product_id, s.loose)}>{s.loose} loose</button>
-                              {perPack > 0 && packs > 0 && <> · <button style={fill} title="Set copies to the number of packs" onClick={() => setCopies(p.product_id, packs)}>{packs} pack{packs === 1 ? '' : 's'}</button><span style={{ color: 'var(--ink-3)' }}> ×{perPack}</span></>}
-                              {s.boxes > 0 && <> · <button style={fill} title="Set copies to the number of boxes" onClick={() => setCopies(p.product_id, s.boxes)}>{s.boxes} box{s.boxes === 1 ? '' : 'es'}</button><span style={{ color: 'var(--ink-3)' }}> ×{s.perBox}</span></>}
-                            </div>
-                          </div>
-                        );
-                      })()}
+                      {s.total === 0 ? <span style={{ color: 'var(--ink-3)', fontSize: 12 }}>0</span> : (
+                        <div style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'right' }}>
+                          {canBox && s.boxes > 0 && <button style={fill} title="Fill the Box column with the boxes in stock" onClick={() => setCopies(p.product_id, 'box', s.boxes)}>{s.boxes} box{s.boxes === 1 ? '' : 'es'}</button>}
+                          {canBox && s.boxes > 0 && (packs > 0 || s.loose > 0) && dot}
+                          {canPack && packs > 0 && <button style={fill} title="Fill the Pack column with the packs in stock" onClick={() => setCopies(p.product_id, 'pack', packs)}>{packs} pack{packs === 1 ? '' : 's'}</button>}
+                          {canPack && packs > 0 && s.loose > 0 && dot}
+                          {s.loose > 0 && <button style={fill} title="Fill the Pcs column with the loose pieces" onClick={() => setCopies(p.product_id, 'piece', s.loose)}>{s.loose} pcs</button>}
+                        </div>
+                      )}
                     </td>
-                    <td className="num">
-                      <div className="ops-stepper" style={{ justifyContent: 'flex-end' }}>
-                        <button style={{ width: 28, height: 28 }} onClick={() => setCopies(p.product_id, n - 1)}>−</button>
-                        <input style={{ width: 48, height: 28, margin: 0 }} type="number" min="0" value={n || ''} placeholder="0" onFocus={e => e.currentTarget.select()} onChange={e => setCopies(p.product_id, parseInt(e.target.value) || 0)} onWheel={e => e.currentTarget.blur()} />
-                        <button style={{ width: 28, height: 28 }} onClick={() => setCopies(p.product_id, n + 1)}>+</button>
-                      </div>
-                    </td>
+                    {tierCell(p, 'piece', true)}
+                    {tierCell(p, 'pack', canPack)}
+                    {tierCell(p, 'box', canBox)}
                   </tr>
                 );
               })}
@@ -303,7 +313,7 @@ export default function Labels() {
         </div>
       </div>
 
-      {totalLabels === 0 ? <div className="ops-empty print-hide">Select products and set how many of each to print.</div> : (
+      {totalLabels === 0 ? <div className="ops-empty print-hide">Set how many Pcs, Pack or Box stickers to print for each product.</div> : (
         <div className="print-only">
           {pages.map((page, pi) => (
             <div className="label-page" key={pi}>
