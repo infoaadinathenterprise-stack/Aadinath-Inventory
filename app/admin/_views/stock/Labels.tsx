@@ -26,6 +26,8 @@ const PER_PAGE = 24;
 // table. One mark per product; cleared with "Clear printed" for a new batch.
 type Printed = Record<number, { by: string | null; at: string }>;
 type Confirm = { title: string; msg: string; yesLabel: string; onYes: () => void };
+type PrintTier = 'piece' | 'pack' | 'box';
+type LabelInstance = { product: Product; tier: PrintTier };
 
 export default function Labels() {
   const { products, loading, stockByLoc, boxByLoc, refresh } = useProducts();
@@ -36,7 +38,7 @@ export default function Labels() {
   const [sizeDraft, setSizeDraft] = useState<Record<number, string>>({});
   // Which label to print: a plain piece (SKU), a pack (PK:<SKU>) or a box
   // (BOX:<SKU>). Products without that tier fall back to a piece label.
-  const [labelType, setLabelType] = useState<'piece' | 'pack' | 'box'>('piece');
+  const [labelType, setLabelType] = useState<'piece' | 'pack' | 'box' | 'all'>('piece');
   // WiFi printing
   const [preset, setPreset] = useState<string>('40x30');
   const [printerIp, setPrinterIp] = useState('');
@@ -106,12 +108,31 @@ export default function Labels() {
     return active.filter(p => !q || p.product_name.toLowerCase().includes(q) || (p.stock_keeping_unit ?? '').toLowerCase().includes(q));
   }, [active, search]);
 
-  const instances: Product[] = useMemo(() => {
-    const out: Product[] = [];
-    for (const p of active) { const n = sel[p.product_id] ?? 0; for (let i = 0; i < n; i++) out.push(p); }
+  // Which sticker tiers to print for a product. 'all' prints every tier it has
+  // (piece always; pack / box when their size is set); a single type falls back
+  // to a piece label when the product lacks that tier.
+  const tiersFor = useCallback((p: Product): PrintTier[] => {
+    if (labelType === 'all') {
+      const t: PrintTier[] = ['piece'];
+      if (hasPackUnit(p)) t.push('pack');
+      if (hasBulkUnit(p)) t.push('box');
+      return t;
+    }
+    if (labelType === 'pack') return [hasPackUnit(p) ? 'pack' : 'piece'];
+    if (labelType === 'box') return [hasBulkUnit(p) ? 'box' : 'piece'];
+    return ['piece'];
+  }, [labelType]);
+
+  const instances: LabelInstance[] = useMemo(() => {
+    const out: LabelInstance[] = [];
+    for (const p of active) {
+      const n = sel[p.product_id] ?? 0;
+      if (n <= 0) continue;
+      for (const tier of tiersFor(p)) for (let i = 0; i < n; i++) out.push({ product: p, tier });
+    }
     return out;
-  }, [active, sel]);
-  const pages = useMemo(() => { const ps: Product[][] = []; for (let i = 0; i < instances.length; i += PER_PAGE) ps.push(instances.slice(i, i + PER_PAGE)); return ps; }, [instances]);
+  }, [active, sel, tiersFor]);
+  const pages = useMemo(() => { const ps: LabelInstance[][] = []; for (let i = 0; i < instances.length; i += PER_PAGE) ps.push(instances.slice(i, i + PER_PAGE)); return ps; }, [instances]);
   const totalLabels = instances.length;
   const printedCount = Object.keys(printed).length;
 
@@ -129,14 +150,14 @@ export default function Labels() {
     refresh();
   }
 
-  // Barcode value + price for a product's label at the selected type. A product
-  // without the chosen tier (or without a SKU) falls back to a plain piece label.
-  const labelFor = useCallback((p: Product): { value: string; price: number | null } => {
+  // Barcode value + price for a product's label at a given tier. tiersFor has
+  // already confirmed the product has that tier. No SKU → a NO-SKU label.
+  const labelFor = useCallback((p: Product, tier: PrintTier): { value: string; price: number | null } => {
     const sku = (p.stock_keeping_unit ?? '').trim();
-    if (sku && labelType === 'pack' && hasPackUnit(p)) return { value: `PK:${sku}`, price: defaultSellPrice(p, 'pack') };
-    if (sku && labelType === 'box' && hasBulkUnit(p)) return { value: `BOX:${sku}`, price: defaultSellPrice(p, 'box') };
+    if (sku && tier === 'pack') return { value: `PK:${sku}`, price: defaultSellPrice(p, 'pack') };
+    if (sku && tier === 'box') return { value: `BOX:${sku}`, price: defaultSellPrice(p, 'box') };
     return { value: sku, price: p.selling_price ?? null };
-  }, [labelType]);
+  }, []);
 
   // Stock split for a product, summed across all locations. quantity = loose
   // pieces, box_quantity = whole boxes; total = loose + boxes × pieces_per_box.
@@ -160,8 +181,12 @@ export default function Labels() {
   }
 
   const runWifi = useCallback(async (ids: number[]) => {
-    const items = ids.map(id => { const product = active.find(p => p.product_id === id); return { product, copies: sel[id], barcodeValue: product ? labelFor(product).value : undefined }; })
-      .filter((x): x is { product: Product; copies: number; barcodeValue: string } => !!x.product);
+    const items: { product: Product; copies: number; barcodeValue: string }[] = [];
+    for (const id of ids) {
+      const product = active.find(p => p.product_id === id);
+      if (!product) continue;
+      for (const tier of tiersFor(product)) { const value = labelFor(product, tier).value; if (value) items.push({ product, copies: sel[id], barcodeValue: value }); }
+    }
     if (items.length === 0) return;
     const pr = LABEL_PRESETS.find(p => p.key === preset) ?? LABEL_PRESETS[0];
     setSending(true); setWifiMsg(null);
@@ -182,7 +207,7 @@ export default function Labels() {
       else setWifiMsg({ text: 'Queued — the printer PC has not reported back yet. Check the relay.', ok: false });
     } catch (e) { setWifiMsg({ text: e instanceof Error ? e.message : 'Could not send to printer', ok: false }); }
     finally { setSending(false); }
-  }, [sel, active, preset, printerIp, printerPort, markPrinted, labelFor]);
+  }, [sel, active, preset, printerIp, printerPort, markPrinted, labelFor, tiersFor]);
 
   function sendWifi() {
     const ids = Object.keys(sel).map(Number);
@@ -207,10 +232,10 @@ export default function Labels() {
 
       <div className="ops-card" style={{ marginBottom: 0, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-2)' }}>Label type</span>
-        {(['piece', 'pack', 'box'] as const).map(t => (
+        {(['piece', 'pack', 'box', 'all'] as const).map(t => (
           <button key={t} className={`ops-btn${labelType === t ? ' primary' : ''}`} style={{ textTransform: 'capitalize' }} onClick={() => setLabelType(t)}>{t}</button>
         ))}
-        <span className="labels-type-hint" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · {labelType === 'piece' ? 'a product without that size prints as a piece.' : `set a product's ${labelType} size in the table to print its ${labelType} sticker.`}</span>
+        <span className="labels-type-hint" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Pack scans as <code>PK:SKU</code>, Box as <code>BOX:SKU</code> · {labelType === 'piece' ? 'a product without that size prints as a piece.' : labelType === 'all' ? 'All prints every sticker a product has — piece, plus pack / box where a size is set.' : `set a product's ${labelType} size in the table to print its ${labelType} sticker.`}</span>
       </div>
 
       <div className="ops-search" style={{ marginBottom: 0, marginTop: 10 }}>
@@ -236,7 +261,7 @@ export default function Labels() {
       <div className="print-hide">
         <div className="ops-tablewrap" style={{ marginBottom: 16 }}>
           <table className="ops-table">
-            <thead><tr><th>Product</th><th>SKU</th>{labelType !== 'piece' && <th className="num">{labelType === 'pack' ? 'Pcs/pack' : 'Pcs/box'}</th>}<th className="num">Price</th><th className="num">In stock</th><th className="num">Copies</th></tr></thead>
+            <thead><tr><th>Product</th><th>SKU</th>{(labelType === 'pack' || labelType === 'box') && <th className="num">{labelType === 'pack' ? 'Pcs/pack' : 'Pcs/box'}</th>}<th className="num">Price</th><th className="num">In stock</th><th className="num">Copies</th></tr></thead>
             <tbody>
               {list.map(p => {
                 const n = sel[p.product_id] ?? 0;
@@ -249,7 +274,7 @@ export default function Labels() {
                         title={`Printed${pr.by ? ' by ' + pr.by : ''} · ${new Date(pr.at).toLocaleString()}`}>✓ Printed{pr.by ? ' · ' + pr.by : ''}</span>}
                     </td>
                     <td style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: p.stock_keeping_unit ? 'var(--ink-2)' : 'var(--ink-3)' }}>{p.stock_keeping_unit || '— no SKU —'}</td>
-                    {labelType !== 'piece' && (() => {
+                    {(labelType === 'pack' || labelType === 'box') && (() => {
                       const cur = labelType === 'pack' ? (p.pcs_per_pack ?? 0) : (p.pieces_per_box ?? 0);
                       const draft = sizeDraft[p.product_id];
                       const shown = draft != null ? draft : (cur > 0 ? String(cur) : '');
@@ -304,12 +329,12 @@ export default function Labels() {
         <div className="print-only">
           {pages.map((page, pi) => (
             <div className="label-page" key={pi}>
-              {page.map((p, i) => {
-                const lf = labelFor(p);
+              {page.map((inst, i) => {
+                const lf = labelFor(inst.product, inst.tier);
                 return (
                   <div className="label" key={i}>
                     {lf.value ? <Barcode value={lf.value} /> : <span className="label-nosku">NO SKU</span>}
-                    <span className="label-name">{p.product_name}</span>
+                    <span className="label-name">{inst.product.product_name}</span>
                     {lf.price != null && <span className="label-price">{fmtKsh(lf.price)}</span>}
                   </div>
                 );
