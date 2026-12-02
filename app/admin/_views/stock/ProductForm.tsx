@@ -35,9 +35,9 @@ export default function ProductForm({
   const [pcsPerPack, setPcsPerPack] = useState(editing?.pcs_per_pack != null ? String(editing.pcs_per_pack) : '');
   const [packsPerBox, setPacksPerBox] = useState(editing?.packs_per_box != null ? String(editing.packs_per_box) : '');
   const [packPrice, setPackPrice] = useState(editing?.pack_selling_price != null ? String(editing.pack_selling_price) : '');
-  const [reorder, setReorder] = useState(String(editing?.reorder_level ?? 0));
+  const [reorder, setReorder] = useState(editing?.reorder_level ? String(editing.reorder_level) : '');
   const [image, setImage] = useState<string | null>(editing?.image_url ?? null);
-  const [locStock, setLocStock] = useState<Record<number, string>>(() => Object.fromEntries(locations.map(l => [l.location_id, '0'])));
+  const [locStock, setLocStock] = useState<Record<number, string>>(() => Object.fromEntries(locations.map(l => [l.location_id, ''])));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -172,14 +172,14 @@ export default function ProductForm({
             <div className="ops-field"><label>Buying price (Ksh)</label><input type="number" min="0" value={buy} onChange={e => setBuy(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
             <div className="ops-field"><label>Selling price (Ksh)</label><input type="number" min="0" value={sell} onChange={e => setSell(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
           </div>
-          <div className="ops-field"><label>Reorder level</label><input type="number" min="0" value={reorder} onChange={e => setReorder(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
+          <div className="ops-field"><label>Reorder level</label><input type="number" min="0" value={reorder} placeholder="0" onFocus={e => e.currentTarget.select()} onChange={e => setReorder(e.target.value)} onWheel={e => e.currentTarget.blur()} /></div>
           {!editing && (
             <div className="ops-field">
               <label>Initial stock per location ({isBox ? 'boxes' : 'pieces'})</label>
               {locations.map(l => (
                 <div key={l.location_id} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
                   <span style={{ flex: 1, fontSize: 13, color: 'var(--ink-2)' }}>{l.location_name}</span>
-                  <input style={{ width: 110 }} type="number" min="0" value={locStock[l.location_id]} onChange={e => setLocStock(s => ({ ...s, [l.location_id]: e.target.value }))} onWheel={e => e.currentTarget.blur()} />
+                  <input style={{ width: 110 }} type="number" min="0" value={locStock[l.location_id] ?? ''} placeholder="0" onFocus={e => e.currentTarget.select()} onChange={e => setLocStock(s => ({ ...s, [l.location_id]: e.target.value }))} onWheel={e => e.currentTarget.blur()} />
                 </div>
               ))}
             </div>

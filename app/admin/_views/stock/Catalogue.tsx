@@ -50,31 +50,24 @@ export default function Catalogue({ role }: { role: UserRole }) {
 
   function done(msg: string) { setAdjust(null); setEdit(null); show(msg, true); refresh(); }
 
-  // Scanned/typed a code: resolve it to a product and open the write-off (remove)
-  // straight away, prefilled to the scanned unit. A saved box sticker (BX123)
-  // is looked up for its product + location; our pack/box stickers carry the SKU
-  // behind a PK:/BOX:/BX: prefix. No match → just filter the list by the text.
+  // Scanned/typed a code: resolve it to a product and filter the list down to
+  // that product's row — the operation pop-up only opens when the user clicks
+  // the row's + or − button. A saved box sticker (BX123) is looked up for its
+  // product; our pack/box stickers carry the SKU behind a PK:/BOX:/BX: prefix.
+  // No match → filter the list by the raw text.
   const handleScan = useCallback(async (raw: string) => {
     const code = (raw ?? '').trim();
     if (!code) return;
     const saved = /^BX(\d+)$/i.exec(code);
     if (saved) {
-      const { data } = await supabase.from('product_boxes').select('product_id, location_id').eq('box_id', Number(saved[1])).maybeSingle();
+      const { data } = await supabase.from('product_boxes').select('product_id').eq('box_id', Number(saved[1])).maybeSingle();
       const prod = data?.product_id ? active.find(p => p.product_id === data.product_id) : undefined;
-      if (prod) { setAdjust({ product: prod, locationId: data!.location_id ?? locations[0]?.location_id ?? 1, mode: 'remove', unit: 'box' }); setSearch(''); return; }
+      if (prod) { setSearch((prod.stock_keeping_unit ?? prod.product_name) || code); return; }
     }
-    const up = code.toUpperCase();
-    const unit: PosUnit = up.startsWith('PK:') ? 'pack' : (up.startsWith('BOX:') || up.startsWith('BX:')) ? 'box' : 'piece';
     const sku = code.replace(/^(PK:|BOX:|BX:)/i, '').replace(/:\d+$/, '').trim();
     const prod = active.find(p => (p.stock_keeping_unit ?? '').trim().toLowerCase() === sku.toLowerCase());
-    if (prod) {
-      const locId = locations.find(l => ((stockByLoc[l.location_id]?.[prod.product_id] ?? 0) + (boxByLoc[l.location_id]?.[prod.product_id] ?? 0)) > 0)?.location_id ?? locations[0]?.location_id ?? 1;
-      setAdjust({ product: prod, locationId: locId, mode: 'remove', unit });
-      setSearch('');
-    } else {
-      setSearch(sku || code);
-    }
-  }, [active, locations, stockByLoc, boxByLoc]);
+    setSearch(prod ? (prod.stock_keeping_unit ?? prod.product_name) : (sku || code));
+  }, [active]);
 
   if (loading && products.length === 0) return <div className="ops-spin" />;
 
