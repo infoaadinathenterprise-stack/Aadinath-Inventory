@@ -299,7 +299,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
       <div className="ops-pos">
         <div>
           <div className="ops-search">
-            <input className="ops-input" placeholder="Search a product, brand or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
+            <input className="ops-input" autoFocus placeholder="Search a product, brand or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
             <input ref={scanRef} className="ops-input" style={{ maxWidth: 200 }} placeholder="⌕ Scan barcode + Enter"
               onKeyDown={e => { if (e.key === 'Enter') { resolveScan(e.currentTarget.value); e.currentTarget.value = ''; } }} />
             <button className="ops-btn" onClick={() => setScanOpen(true)} title="Scan with camera">📷 Scan</button>

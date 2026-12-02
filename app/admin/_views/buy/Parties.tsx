@@ -72,7 +72,7 @@ export default function Parties() {
       <div className="ops-seg" style={{ width: 280, marginBottom: 14 }}>
         {(['supplier', 'transporter'] as Kind[]).map(k => <button key={k} className={kind === k ? 'on' : ''} onClick={() => { setKind(k); setSearch(''); }}>{META[k].plural} ({lists[k].length})</button>)}
       </div>
-      <div className="ops-search"><input className="ops-input" placeholder={`Search ${m.plural.toLowerCase()}…`} value={search} onChange={e => setSearch(e.target.value)} /></div>
+      <div className="ops-search"><input className="ops-input" autoFocus placeholder={`Search ${m.plural.toLowerCase()}…`} value={search} onChange={e => setSearch(e.target.value)} /></div>
 
       {loading ? <div className="ops-spin" /> : filtered.length === 0 ? (
         <div className="ops-card"><div className="ops-empty">No {m.plural.toLowerCase()} yet.</div></div>

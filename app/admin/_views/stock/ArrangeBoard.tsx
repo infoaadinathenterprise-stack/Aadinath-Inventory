@@ -4,6 +4,7 @@ import { useState, useMemo, useRef } from 'react';
 import type { Product } from '@/lib/types';
 import { isGroup, type ListItem } from '@/lib/productOrder';
 import { placeProducts, moveGroup, appendToGroup, removeProducts, addGroup, renameGroup, removeGroup, placedIds } from '@/lib/productListEdit';
+import ScanButton from '../../components/ScanButton';
 
 const GROUP_NAME_MAX = 40;
 const hay = (p: Product) => [p.product_name, p.brand, p.model, p.stock_keeping_unit, p.type].filter(Boolean).join(' ').toLowerCase();
@@ -177,7 +178,8 @@ export default function ArrangeBoard({ products, items, onChange }: {
       <div className={`ops-arrpane${dropTray ? ' droptray' : ''}`} onDragOver={overTray} onDrop={dropOnTray} onDragLeave={e => { if (left(e)) setDropTray(false); }}>
         <div className="ph">
           <div className="pt"><b>Not placed yet</b><span className="ops-tag gray">{unplaced.length}</span></div>
-          <input className="ops-input" placeholder="Search name, brand, model or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
+          <input className="ops-input" autoFocus placeholder="Search or scan — name, brand, model or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
+          <ScanButton onScan={setSearch} />
           <div className="ops-arrchips">{categories.map(c => <span key={c} className={`ops-chip${cat === c ? ' on' : ''}`} onClick={() => setCategory(c)}>{c}</span>)}</div>
         </div>
         <div className="pl">

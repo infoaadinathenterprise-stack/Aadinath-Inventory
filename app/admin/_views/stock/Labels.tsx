@@ -42,6 +42,7 @@ export default function Labels() {
   const [printerIp, setPrinterIp] = useState('');
   const [printerPort, setPrinterPort] = useState('9100');
   const [sending, setSending] = useState(false);
+  const [showPrinter, setShowPrinter] = useState(false);
   const [wifiMsg, setWifiMsg] = useState<{ text: string; ok: boolean } | null>(null);
   useEffect(() => { loadPrinterSettings().then(s => { setPrinterIp(s.printerIp); setPrinterPort(s.printerPort); }); }, []);
 
@@ -195,11 +196,12 @@ export default function Labels() {
     <>
       <div className="labels-top print-hide">
       <div className="ops-pagehead">
-        <div><h2 style={{ fontSize: 17 }}>Print labels</h2><p>{totalLabels} label{totalLabels === 1 ? '' : 's'} selected · barcode + name + price (A4 sheet)</p></div>
+        <div><h2 style={{ fontSize: 17 }}>Print labels</h2><p>{totalLabels} label{totalLabels === 1 ? '' : 's'} selected · sent to the WiFi label printer</p></div>
         <div style={{ display: 'flex', gap: 8 }}>
           {printedCount > 0 && <button className="ops-btn" onClick={clearPrinted} title="Reset the shared ✓ Printed marks">Clear printed ({printedCount})</button>}
           {totalLabels > 0 && <button className="ops-btn" onClick={() => setSel({})}>Clear selection</button>}
-          <button className="ops-btn primary" disabled={totalLabels === 0} onClick={printSheet}>Print {totalLabels || ''}</button>
+          <button className="ops-btn" onClick={() => setShowPrinter(s => !s)} aria-expanded={showPrinter} title="Printer label size / IP">⚙ Printer {showPrinter ? '▲' : '▾'}</button>
+          <button className="ops-btn primary" disabled={totalLabels === 0 || sending} onClick={sendWifi}>{sending ? 'Sending…' : `Print ${totalLabels || ''}`}</button>
         </div>
       </div>
 
@@ -212,22 +214,24 @@ export default function Labels() {
       </div>
 
       <div className="ops-search" style={{ marginBottom: 0, marginTop: 10 }}>
-        <input className="ops-input" placeholder="Search products…" value={search} onChange={e => setSearch(e.target.value)} />
+        <input className="ops-input" autoFocus placeholder="Search or scan products…" value={search} onChange={e => setSearch(e.target.value)} />
         <ScanButton onScan={setSearch} />
       </div>
       </div>
 
-      <div className="ops-card print-hide" style={{ margin: '16px 0', padding: 14 }}>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <div className="ops-field" style={{ margin: 0 }}><label>🖨️ WiFi printer · label size</label>
-            <select value={preset} onChange={e => setPreset(e.target.value)}>{LABEL_PRESETS.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}</select></div>
-          <div className="ops-field" style={{ margin: 0 }}><label>Printer IP</label><input value={printerIp} onChange={e => setPrinterIp(e.target.value)} placeholder="e.g. 192.168.1.50 or usb" style={{ width: 150 }} /></div>
-          <div className="ops-field" style={{ margin: 0 }}><label>Port</label><input value={printerPort} onChange={e => setPrinterPort(e.target.value)} style={{ width: 70 }} /></div>
-          <button className="ops-btn primary" disabled={totalLabels === 0 || sending} onClick={sendWifi}>{sending ? 'Sending…' : `Send ${totalLabels || ''} to WiFi printer`}</button>
+      {wifiMsg && <div className="print-hide" style={{ margin: '10px 0 0', fontSize: 13, fontWeight: 500, color: wifiMsg.ok ? 'var(--green)' : 'var(--red)' }}>{wifiMsg.text}</div>}
+      {showPrinter && (
+        <div className="ops-card print-hide" style={{ margin: '12px 0', padding: 14 }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <div className="ops-field" style={{ margin: 0 }}><label>🖨️ Label size</label>
+              <select value={preset} onChange={e => setPreset(e.target.value)}>{LABEL_PRESETS.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}</select></div>
+            <div className="ops-field" style={{ margin: 0 }}><label>Printer IP</label><input value={printerIp} onChange={e => setPrinterIp(e.target.value)} placeholder="e.g. 192.168.1.50 or usb" style={{ width: 150 }} /></div>
+            <div className="ops-field" style={{ margin: 0 }}><label>Port</label><input value={printerPort} onChange={e => setPrinterPort(e.target.value)} style={{ width: 70 }} /></div>
+            <button className="ops-btn" disabled={totalLabels === 0} onClick={printSheet} title="Print on an A4 sheet in the browser instead">Print A4 sheet</button>
+          </div>
+          <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--ink-3)' }}>“Print” sends the selected labels to the relay on the shop PC. A “✓ Printed” mark is shared with every device so the same sticker isn’t printed twice. Relay status is in People &amp; Settings → Printer.</div>
         </div>
-        {wifiMsg && <div style={{ marginTop: 8, fontSize: 13, color: wifiMsg.ok ? 'var(--green)' : 'var(--red)' }}>{wifiMsg.text}</div>}
-        <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--ink-3)' }}>Sends the selected labels (DataMatrix of the SKU + name) to the relay on the shop PC. A “✓ Printed” mark is shared with every device so the same sticker isn’t printed twice. Relay status is in People &amp; Settings → Printer.</div>
-      </div>
+      )}
 
       <div className="print-hide">
         <div className="ops-tablewrap" style={{ marginBottom: 16 }}>

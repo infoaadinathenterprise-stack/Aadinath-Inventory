@@ -63,7 +63,7 @@ export default function Audit() {
       <div className="ops-chips">
         {locations.map(l => <span key={l.location_id} className={`ops-chip${l.location_id === loc ? ' on' : ''}`} onClick={() => { setLocationId(l.location_id); setDone({}); setCounts({}); }}>{l.location_name}</span>)}
       </div>
-      <div className="ops-search"><input className="ops-input" placeholder="Search products…" value={search} onChange={e => setSearch(e.target.value)} /><ScanButton onScan={setSearch} /></div>
+      <div className="ops-search"><input className="ops-input" autoFocus placeholder="Search or scan products…" value={search} onChange={e => setSearch(e.target.value)} /><ScanButton onScan={setSearch} /></div>
 
       <div className="ops-tablewrap">
         <table className="ops-table">

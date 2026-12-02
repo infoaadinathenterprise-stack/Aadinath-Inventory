@@ -242,7 +242,7 @@ export default function Export({ role }: { role: UserRole }) {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-          <input className="ops-input" placeholder="Search…" value={search} onChange={e => setSearch(e.target.value)} style={{ flex: '1 1 160px', minWidth: 120 }} />
+          <input className="ops-input" autoFocus placeholder="Search or scan…" value={search} onChange={e => setSearch(e.target.value)} style={{ flex: '1 1 160px', minWidth: 120 }} />
           <ScanButton onScan={setSearch} />
           <select className="ops-input" value={category} onChange={e => setCategory(e.target.value)} style={{ width: 150 }}>{categories.map(c => <option key={c} value={c}>{c}</option>)}</select>
           <div className="ops-seg" style={{ width: 190 }}>{(['all', 'in', 'out'] as const).map(f => <button key={f} className={stockF === f ? 'on' : ''} onClick={() => setStockF(f)}>{f === 'all' ? 'All' : f === 'in' ? 'In' : 'Out'}</button>)}</div>

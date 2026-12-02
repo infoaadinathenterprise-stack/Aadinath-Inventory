@@ -140,7 +140,7 @@ export default function Boxes() {
         <div><h2 style={{ fontSize: 17 }}>Active boxes</h2><p>{boxes.length} sealed/open · a box can hold several products</p></div>
         {boxes.length > 0 && <button className="ops-btn" onClick={() => { setPrintIds(boxes.map(b => b.box_id)); setTimeout(() => window.print(), 80); }}>Print all stickers</button>}
       </div>
-      <div className="ops-search print-hide"><input className="ops-input" placeholder="Search by box number or product…" value={search} onChange={e => setSearch(e.target.value)} /><ScanButton onScan={setSearch} /></div>
+      <div className="ops-search print-hide"><input className="ops-input" autoFocus placeholder="Search or scan — box number or product…" value={search} onChange={e => setSearch(e.target.value)} /><ScanButton onScan={setSearch} /></div>
 
       <div className="print-hide">
         {loading ? <div className="ops-spin" /> : visibleBoxes.length === 0 ? <div className="ops-card"><div className="ops-empty">No active boxes.</div></div> : (

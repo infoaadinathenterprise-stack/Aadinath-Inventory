@@ -107,7 +107,7 @@ export default function History() {
       </div>
 
       <div className="ops-search">
-        <input className="ops-input" placeholder="Search product or reason…" value={search} onChange={e => setSearch(e.target.value)} />
+        <input className="ops-input" autoFocus placeholder="Search or scan — product or reason…" value={search} onChange={e => setSearch(e.target.value)} />
         <ScanButton onScan={setSearch} />
       </div>
       <ChipFilter items={FILTERS.map(f => ({ v: f, label: f === 'ALL' ? 'All' : TYPES[f]?.label ?? f }))} value={type} onChange={setType} label="Type" />

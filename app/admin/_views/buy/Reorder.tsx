@@ -7,6 +7,7 @@ import { useProducts } from '@/lib/hooks/useProducts';
 import type { Product } from '@/lib/types';
 import { sectionRuns } from '@/lib/productOrder';
 import RunHead from '../../_ui/RunHead';
+import ScanButton from '../../components/ScanButton';
 
 const DRAFT_KEY = 'aad_reorder_draft';
 
@@ -131,7 +132,7 @@ export default function Reorder() {
         </select>
         <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>{supplierId === '' ? 'Optional — pick a supplier to put their product names on the order.' : 'Type each product’s name as this supplier calls it (blank = our name). Saved for next time.'}</span>
       </div>
-      <div className="ops-search"><input className="ops-input" placeholder="Search products…" value={search} onChange={e => setSearch(e.target.value)} /></div>
+      <div className="ops-search"><input className="ops-input" autoFocus placeholder="Search or scan products…" value={search} onChange={e => setSearch(e.target.value)} /><ScanButton onScan={setSearch} /></div>
 
       <div className="ops-tablewrap">
         <table className="ops-table">

@@ -10,6 +10,8 @@ import AdjustModal from './AdjustModal';
 import ProductForm from './ProductForm';
 import ChipFilter from '../../components/ChipFilter';
 import ScanButton from '../../components/ScanButton';
+import { supabase } from '@/lib/supabase';
+import type { PosUnit } from '@/lib/posSale';
 
 const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 type StockFilter = 'all' | 'in' | 'out';
@@ -19,7 +21,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [filter, setFilter] = useState<StockFilter>('all');
-  const [adjust, setAdjust] = useState<{ product: Product; locationId: number; mode: 'add' | 'remove' } | null>(null);
+  const [adjust, setAdjust] = useState<{ product: Product; locationId: number; mode: 'add' | 'remove'; unit?: PosUnit } | null>(null);
   const [edit, setEdit] = useState<{ product: Product | null } | null>(null);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const tt = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -48,6 +50,32 @@ export default function Catalogue({ role }: { role: UserRole }) {
 
   function done(msg: string) { setAdjust(null); setEdit(null); show(msg, true); refresh(); }
 
+  // Scanned/typed a code: resolve it to a product and open the write-off (remove)
+  // straight away, prefilled to the scanned unit. A saved box sticker (BX123)
+  // is looked up for its product + location; our pack/box stickers carry the SKU
+  // behind a PK:/BOX:/BX: prefix. No match → just filter the list by the text.
+  const handleScan = useCallback(async (raw: string) => {
+    const code = (raw ?? '').trim();
+    if (!code) return;
+    const saved = /^BX(\d+)$/i.exec(code);
+    if (saved) {
+      const { data } = await supabase.from('product_boxes').select('product_id, location_id').eq('box_id', Number(saved[1])).maybeSingle();
+      const prod = data?.product_id ? active.find(p => p.product_id === data.product_id) : undefined;
+      if (prod) { setAdjust({ product: prod, locationId: data!.location_id ?? locations[0]?.location_id ?? 1, mode: 'remove', unit: 'box' }); setSearch(''); return; }
+    }
+    const up = code.toUpperCase();
+    const unit: PosUnit = up.startsWith('PK:') ? 'pack' : (up.startsWith('BOX:') || up.startsWith('BX:')) ? 'box' : 'piece';
+    const sku = code.replace(/^(PK:|BOX:|BX:)/i, '').replace(/:\d+$/, '').trim();
+    const prod = active.find(p => (p.stock_keeping_unit ?? '').trim().toLowerCase() === sku.toLowerCase());
+    if (prod) {
+      const locId = locations.find(l => ((stockByLoc[l.location_id]?.[prod.product_id] ?? 0) + (boxByLoc[l.location_id]?.[prod.product_id] ?? 0)) > 0)?.location_id ?? locations[0]?.location_id ?? 1;
+      setAdjust({ product: prod, locationId: locId, mode: 'remove', unit });
+      setSearch('');
+    } else {
+      setSearch(sku || code);
+    }
+  }, [active, locations, stockByLoc, boxByLoc]);
+
   if (loading && products.length === 0) return <div className="ops-spin" />;
 
   return (
@@ -58,8 +86,8 @@ export default function Catalogue({ role }: { role: UserRole }) {
       </div>
 
       <div className="ops-search">
-        <input className="ops-input" placeholder="Search name, brand, model or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
-        <ScanButton onScan={setSearch} />
+        <input className="ops-input" autoFocus placeholder="Search or scan — name, brand, model or SKU…" value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && search.trim()) handleScan(search); }} />
+        <ScanButton onScan={handleScan} />
         <div className="ops-seg" style={{ width: 230 }}>
           {(['all', 'in', 'out'] as StockFilter[]).map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'in' ? 'In stock' : 'Out'}</button>)}
         </div>
@@ -112,7 +140,7 @@ export default function Catalogue({ role }: { role: UserRole }) {
         </div>
       )}
 
-      {adjust && <AdjustModal product={adjust.product} locations={locations} stockByLoc={stockByLoc} boxByLoc={boxByLoc} defaultLocationId={adjust.locationId} defaultMode={adjust.mode} onClose={() => setAdjust(null)} onDone={done} />}
+      {adjust && <AdjustModal product={adjust.product} locations={locations} stockByLoc={stockByLoc} boxByLoc={boxByLoc} defaultLocationId={adjust.locationId} defaultMode={adjust.mode} defaultUnit={adjust.unit} onClose={() => setAdjust(null)} onDone={done} />}
       {edit && <ProductForm editing={edit.product} products={products} locations={locations} onClose={() => setEdit(null)} onSaved={done} />}
       {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}
     </>
