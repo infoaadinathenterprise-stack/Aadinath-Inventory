@@ -44,6 +44,8 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const [pickQty, setPickQty] = useState<Record<number, string>>({});
 
   useEffect(() => { if (!locationId && locations.length) setLocationId(locations[0].location_id); }, [locations, locationId]);
+  // Focus the scan box as soon as the page opens, so a scanner fires straight in.
+  useEffect(() => { scanRef.current?.focus(); }, []);
   const locName = locations.find(l => l.location_id === locationId)?.location_name ?? '';
   useEffect(() => { onLocationName?.(locName); }, [locName, onLocationName]);
 
@@ -299,7 +301,7 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
       <div className="ops-pos">
         <div>
           <div className="ops-search">
-            <input className="ops-input" autoFocus placeholder="Search a product, brand or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
+            <input className="ops-input" placeholder="Search a product, brand or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
             <input ref={scanRef} className="ops-input" style={{ maxWidth: 200 }} placeholder="⌕ Scan barcode + Enter"
               onKeyDown={e => { if (e.key === 'Enter') { resolveScan(e.currentTarget.value); e.currentTarget.value = ''; } }} />
             <button className="ops-btn" onClick={() => setScanOpen(true)} title="Scan with camera">📷 Scan</button>
