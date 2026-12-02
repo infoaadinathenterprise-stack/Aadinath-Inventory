@@ -46,8 +46,13 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
   const [pickQty, setPickQty] = useState<Record<number, string>>({});
 
   useEffect(() => { if (!locationId && locations.length) setLocationId(locations[0].location_id); }, [locations, locationId]);
-  // Focus the scan box as soon as the page opens, so a scanner fires straight in.
-  useEffect(() => { scanRef.current?.focus(); }, []);
+  // Focus the search/scan box as soon as the page is ready, so a scanner fires
+  // straight in. Guard against the initial loading render (the input isn't
+  // mounted yet) and only auto-focus once, so later refreshes don't steal focus.
+  const didFocus = useRef(false);
+  useEffect(() => {
+    if (!didFocus.current && !loading && scanRef.current) { scanRef.current.focus(); didFocus.current = true; }
+  }, [loading]);
   const locName = locations.find(l => l.location_id === locationId)?.location_name ?? '';
   useEffect(() => { onLocationName?.(locName); }, [locName, onLocationName]);
 
@@ -333,9 +338,9 @@ export default function Pos({ onLocationName }: { onLocationName?: (name: string
       <div className="ops-pos">
         <div>
           <div className="ops-search">
-            <input className="ops-input" placeholder="Search a product, brand or SKU…" value={search} onChange={e => setSearch(e.target.value)} />
-            <input ref={scanRef} className="ops-input" style={{ maxWidth: 200 }} placeholder="⌕ Scan barcode + Enter"
-              onKeyDown={e => { if (e.key === 'Enter') { resolveScan(e.currentTarget.value); e.currentTarget.value = ''; } }} />
+            <input ref={scanRef} className="ops-input" placeholder="Search a product, brand or SKU — or scan a barcode + Enter" value={search}
+              onChange={e => setSearch(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { resolveScan(e.currentTarget.value); setSearch(''); } }} />
             <button className="ops-btn" onClick={() => setScanOpen(true)} title="Scan with camera">📷 Scan</button>
           </div>
           <ChipFilter items={categories.map(c => ({ v: c, label: c }))} value={category} onChange={setCategory} />
