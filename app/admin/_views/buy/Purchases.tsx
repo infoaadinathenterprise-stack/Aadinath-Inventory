@@ -7,6 +7,7 @@ import { stockTxn, type StockOp } from '@/lib/stockActions';
 import { uploadReceipt, receiptLink } from '@/lib/deliveryReceipt';
 import { DEFAULT_COMPANY_ID } from '@/lib/types';
 import { useLightbox } from '@/app/components/Lightbox';
+import ScanButton from '../../components/ScanButton';
 
 import { localDay } from '@/lib/day';
 const fmtKsh = (n: number | null | undefined) => n == null ? '—' : 'Ksh ' + Math.round(n).toLocaleString('en-KE');
@@ -27,6 +28,10 @@ interface PurchaseRow { purchase_id: number; supplier_id: number | null; purchas
 interface PItem { item_id: number; purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; location_id: number | null; discount_pct: number | null; tax_inclusive: boolean | null }
 interface BillRow { bill_id: number; transporter_id: number | null; total_charge: number | null; bill_image_url: string | null; bill_date: string | null }
 interface Line { key: number; productId: number | ''; qty: string; price: string; disc: string }
+// One invoice line matching a product search: which purchase bought it, when,
+// at what unit price, and that purchase's transport charge (delivery_charge —
+// a one-off cost, or the purchase's share of a shared transporter bill).
+interface FindRow { purchaseId: number; productId: number; supplierId: number | null; date: string | null; qty: number; unitPrice: number | null; lineTotal: number | null; discount: number | null; transport: number; sharedBillId: number | null }
 
 // median unit cost across all recorded purchases, per product
 function computeMedians(items: PItem[]): Record<number, number> {
@@ -58,6 +63,9 @@ export default function Purchases() {
   const [detail, setDetail] = useState<number | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
   const [view, setView] = useState<'purchases' | 'bills'>('purchases');
+  const [prodSearch, setProdSearch] = useState('');
+  const [findRows, setFindRows] = useState<FindRow[] | null>(null);
+  const [finding, setFinding] = useState(false);
   const [billDetail, setBillDetail] = useState<number | null>(null);
   const [shareEdits, setShareEdits] = useState<Record<number, string>>({});
   const [savingShares, setSavingShares] = useState(false);
@@ -180,6 +188,47 @@ export default function Purchases() {
   }, [allItems]);
   const isOverpay = useCallback((productId: number, unitPrice: number | null) =>
     unitPrice != null && medians[productId] != null && unitPrice > medians[productId] * OVERPAY_FACTOR, [medians]);
+
+  // Find a product across ALL invoices (not only the loaded page): match products
+  // locally, then query their purchase_items and the parent purchases for the
+  // date and transport charge. Debounced; cleared when the box is empty.
+  useEffect(() => {
+    const q = prodSearch.trim().toLowerCase();
+    if (!q) { setFindRows(null); setFinding(false); return; }
+    const pids = products
+      .filter(p => [p.product_name, p.stock_keeping_unit, p.brand, p.model].filter(Boolean).join(' ').toLowerCase().includes(q))
+      .map(p => p.product_id).slice(0, 40);
+    if (pids.length === 0) { setFindRows([]); setFinding(false); return; }
+    let cancelled = false;
+    setFinding(true);
+    const timer = setTimeout(async () => {
+      const { data: its } = await supabase.from('purchase_items')
+        .select('purchase_id, product_id, quantity, unit_price, total_price, discount_pct').in('product_id', pids).limit(1000);
+      const itemRows = (its ?? []) as { purchase_id: number; product_id: number; quantity: number; unit_price: number | null; total_price: number | null; discount_pct: number | null }[];
+      const puids = Array.from(new Set(itemRows.map(r => r.purchase_id)));
+      const purMap: Record<number, { date: string | null; supplier_id: number | null; delivery_charge: number | null; transporter_bill_id: number | null }> = {};
+      if (puids.length) {
+        const { data: purs } = await supabase.from('purchases')
+          .select('purchase_id, purchase_date, supplier_id, delivery_charge, transporter_bill_id').in('purchase_id', puids);
+        for (const r of (purs ?? []) as { purchase_id: number; purchase_date: string | null; supplier_id: number | null; delivery_charge: number | null; transporter_bill_id: number | null }[])
+          purMap[r.purchase_id] = { date: r.purchase_date, supplier_id: r.supplier_id, delivery_charge: r.delivery_charge, transporter_bill_id: r.transporter_bill_id };
+      }
+      if (cancelled) return;
+      const rows: FindRow[] = itemRows.map(it => {
+        const pr = purMap[it.purchase_id];
+        return { purchaseId: it.purchase_id, productId: it.product_id, supplierId: pr?.supplier_id ?? null, date: pr?.date ?? null, qty: it.quantity, unitPrice: it.unit_price, lineTotal: it.total_price, discount: it.discount_pct, transport: pr?.delivery_charge ?? 0, sharedBillId: pr?.transporter_bill_id ?? null };
+      }).sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.purchaseId - a.purchaseId);
+      setFindRows(rows);
+      setFinding(false);
+    }, 350);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [prodSearch, products]);
+
+  const findGroups = useMemo(() => {
+    const m: Record<number, FindRow[]> = {};
+    for (const r of findRows ?? []) (m[r.productId] ??= []).push(r);
+    return Object.entries(m).map(([pid, rows]) => ({ pid: Number(pid), rows }));
+  }, [findRows]);
 
   function setLine(key: number, patch: Partial<Line>) { setLines(ls => ls.map(l => l.key === key ? { ...l, ...patch } : l)); }
   function addLine() { setLines(ls => [...ls, { key: nextKey.current++, productId: '', qty: '1', price: '', disc: '' }]); }
@@ -386,31 +435,79 @@ export default function Purchases() {
         </div>
       </div>
 
-      {view === 'purchases' && (loading ? <div className="ops-spin" /> : purchases.length === 0 ? (
-        <div className="ops-card"><div className="ops-empty">No purchases yet. Record one to bring goods into stock.</div></div>
-      ) : (
-        <div className="ops-tablewrap">
-          <table className="ops-table">
-            <thead><tr><th>#</th><th>Supplier</th><th>Date</th><th className="num">Total</th><th>Items</th><th></th></tr></thead>
-            <tbody>
-              {purchases.map(p => {
-                const its = itemsByPurchase[p.purchase_id] ?? [];
-                const over = its.some(it => isOverpay(it.product_id, it.unit_price));
-                return (
-                  <tr key={p.purchase_id} onClick={() => { setDetail(p.purchase_id); setConfirmDel(false); }} style={{ cursor: 'pointer' }}>
-                    <td className="mono">#{p.purchase_id}</td>
-                    <td style={{ fontWeight: 600 }}>{supName(p.supplier_id)}</td>
-                    <td>{when(p.purchase_date)}</td>
-                    <td className="num mono" style={{ fontWeight: 700 }}>{fmtKsh(p.total_amount)}</td>
-                    <td>{its.length}{over && <span className="ops-tag amber" style={{ marginLeft: 6 }}>overpay</span>}</td>
-                    <td className="num" style={{ color: 'var(--ink-3)' }}>›</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ))}
+      {view === 'purchases' && (
+        <>
+          <div className="ops-search" style={{ marginTop: 2 }}>
+            <input className="ops-input" placeholder="Find a product across invoices — name, brand or SKU…" value={prodSearch} onChange={e => setProdSearch(e.target.value)} />
+            <ScanButton onScan={setProdSearch} />
+            {prodSearch && <button className="ops-btn" onClick={() => setProdSearch('')}>Clear</button>}
+          </div>
+
+          {prodSearch.trim() ? (
+            finding && findRows == null ? <div className="ops-spin" /> :
+            (findRows?.length ?? 0) === 0 ? <div className="ops-card"><div className="ops-empty">No invoices found with “{prodSearch.trim()}”.</div></div> : (
+              <>
+                {finding && <div style={{ fontSize: 12, color: 'var(--ink-3)', margin: '0 0 8px' }}>Updating…</div>}
+                {findGroups.map(g => {
+                  const prices = g.rows.map(r => r.unitPrice).filter((n): n is number => n != null);
+                  const lo = prices.length ? Math.min(...prices) : null;
+                  const hi = prices.length ? Math.max(...prices) : null;
+                  return (
+                    <div className="ops-card" key={g.pid} style={{ marginBottom: 12, padding: 0, overflow: 'hidden' }}>
+                      <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ fontWeight: 700 }}>{prodName(g.pid)}</div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>{g.rows.length} invoice{g.rows.length === 1 ? '' : 's'}{lo != null ? ` · ${lo === hi ? fmtKsh(lo) : `${fmtKsh(lo)} – ${fmtKsh(hi)}`}/unit` : ''}</div>
+                      </div>
+                      <div className="ops-tablewrap" style={{ margin: 0 }}>
+                        <table className="ops-table">
+                          <thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th className="num">Qty</th><th className="num">Unit price</th><th className="num">Transport</th><th></th></tr></thead>
+                          <tbody>
+                            {g.rows.map((r, i) => (
+                              <tr key={`${r.purchaseId}:${i}`} onClick={() => { setDetail(r.purchaseId); setConfirmDel(false); }} style={{ cursor: 'pointer' }}>
+                                <td>{when(r.date)}</td>
+                                <td className="mono">#{r.purchaseId}</td>
+                                <td>{supName(r.supplierId)}</td>
+                                <td className="num">{r.qty}{r.discount ? <span style={{ color: 'var(--ink-3)' }}> −{r.discount}%</span> : null}</td>
+                                <td className="num mono" style={{ fontWeight: 600 }}>{fmtKsh(r.unitPrice)}</td>
+                                <td className="num mono">{r.transport ? fmtKsh(r.transport) : '—'}{r.sharedBillId ? <span className="ops-tag gray" style={{ marginLeft: 6 }} title="this order’s share of a shared transporter bill">bill #{r.sharedBillId}</span> : null}</td>
+                                <td className="num" style={{ color: 'var(--ink-3)' }}>›</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )
+          ) : (loading ? <div className="ops-spin" /> : purchases.length === 0 ? (
+            <div className="ops-card"><div className="ops-empty">No purchases yet. Record one to bring goods into stock.</div></div>
+          ) : (
+            <div className="ops-tablewrap">
+              <table className="ops-table">
+                <thead><tr><th>#</th><th>Supplier</th><th>Date</th><th className="num">Total</th><th>Items</th><th></th></tr></thead>
+                <tbody>
+                  {purchases.map(p => {
+                    const its = itemsByPurchase[p.purchase_id] ?? [];
+                    const over = its.some(it => isOverpay(it.product_id, it.unit_price));
+                    return (
+                      <tr key={p.purchase_id} onClick={() => { setDetail(p.purchase_id); setConfirmDel(false); }} style={{ cursor: 'pointer' }}>
+                        <td className="mono">#{p.purchase_id}</td>
+                        <td style={{ fontWeight: 600 }}>{supName(p.supplier_id)}</td>
+                        <td>{when(p.purchase_date)}</td>
+                        <td className="num mono" style={{ fontWeight: 700 }}>{fmtKsh(p.total_amount)}</td>
+                        <td>{its.length}{over && <span className="ops-tag amber" style={{ marginLeft: 6 }}>overpay</span>}</td>
+                        <td className="num" style={{ color: 'var(--ink-3)' }}>›</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ))}
+        </>
+      )}
 
       {view === 'bills' && (loading ? <div className="ops-spin" /> : bills.length === 0 ? (
         <div className="ops-card"><div className="ops-empty">No transporter bills yet. While recording a purchase, pick a transporter and choose &ldquo;New shared bill&rdquo;.</div></div>
