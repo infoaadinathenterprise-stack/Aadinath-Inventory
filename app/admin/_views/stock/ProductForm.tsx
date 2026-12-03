@@ -7,6 +7,7 @@ import { storableImageUrl } from '@/lib/productImageStore';
 import { DEFAULT_COMPANY_ID, type Product, type LocationInfo } from '@/lib/types';
 import { buildAddOps } from '@/lib/stockAdjust';
 import { savedBoxBarcode } from '@/lib/boxBarcode';
+import { savedUnitCaption, loadSavedBoxes, savedUnitsByProduct, type SavedUnit } from '@/lib/savedBoxes';
 import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings } from '@/lib/wifiPrint';
 
 function errMsg(e: unknown): string {
@@ -58,6 +59,28 @@ export default function ProductForm({
   const [printer, setPrinter] = useState({ ip: '', port: '9100', preset: '40x30' });
   useEffect(() => { loadPrinterSettings().then(s => setPrinter(p => ({ ...p, ip: s.printerIp, port: s.printerPort }))); }, []);
 
+  // Existing saved packs/boxes for the product being edited — shown so you can
+  // see each one (type + pieces + BX id) and reprint its sticker.
+  const [existingUnits, setExistingUnits] = useState<SavedUnit[]>([]);
+  const [printingUnit, setPrintingUnit] = useState<number | null>(null);
+  useEffect(() => {
+    if (!editing) { setExistingUnits([]); return; }
+    loadSavedBoxes().then(({ boxes, items }) => setExistingUnits(savedUnitsByProduct(boxes, items)[editing.product_id] ?? []));
+  }, [editing]);
+
+  async function reprintUnit(unit: SavedUnit) {
+    if (!editing) return;
+    setPrintingUnit(unit.boxId);
+    try {
+      const pr = LABEL_PRESETS.find(p => p.key === printer.preset) ?? LABEL_PRESETS[0];
+      const jobs = await buildLabelJobs([{ product: editing, copies: 1, barcodeValue: savedBoxBarcode(unit.boxId), caption: savedUnitCaption(unit.kind, unit.pcs, unit.boxId) }], pr.widthMm, pr.heightMm);
+      const jobId = await queuePrintJob(jobs, printer.ip, parseInt(printer.port) || 9100);
+      await waitForPrintJob(jobId);
+      setErr('');
+    } catch (e) { setErr('Could not print BX' + unit.boxId + ': ' + errMsg(e)); }
+    finally { setPrintingUnit(null); }
+  }
+
   const isBox = unitType === 'box';
   // When both pack figures are set, one box = pcs/pack × packs/box pieces, and
   // that product becomes pieces_per_box (overriding the manual field above).
@@ -93,7 +116,7 @@ export default function ProductForm({
   // short note for the success toast; never throws on a printer problem.
   async function createGroups(prod: Product): Promise<string> {
     const addStock = editing ? grpAddStock : true;  // a brand-new product's pieces always arrive with it
-    const boxIds: number[] = [];
+    const made: { id: number; pcs: number }[] = [];
     for (const pcs of grpCounts) {
       const { data: box, error: be } = await supabase.from('product_boxes')
         .insert({ location_id: grpLoc, status: 'sealed', product_id: prod.product_id, pcs, kind: grpMode, unit_price: isPackGrp ? grpPackPrice : null }).select('box_id').single();
@@ -102,18 +125,20 @@ export default function ProductForm({
       const { error: ie } = await supabase.from('box_items').insert({ box_id: boxId, product_id: prod.product_id, pcs });
       if (ie) throw ie;
       if (addStock) { const addOps = buildAddOps(prod, grpLoc, pcs, `${isPackGrp ? 'Packed' : 'Boxed'} into BX${boxId}`); if (addOps.length) await stockTxn(addOps); }
-      boxIds.push(boxId);
+      made.push({ id: boxId, pcs });
     }
-    const word = boxIds.length === 1 ? (isPackGrp ? 'pack' : 'box') : (isPackGrp ? 'packs' : 'boxes');
+    const word = made.length === 1 ? (isPackGrp ? 'pack' : 'box') : (isPackGrp ? 'packs' : 'boxes');
     try {
-      const items = boxIds.map(id => ({ product: prod, copies: 1, barcodeValue: savedBoxBarcode(id) }));
+      // Each sticker carries its caption ("Pack · 50 pcs · BX568") so packs of the
+      // same product but different sizes can be told apart.
+      const items = made.map(m => ({ product: prod, copies: 1, barcodeValue: savedBoxBarcode(m.id), caption: savedUnitCaption(grpMode === 'pack' ? 'pack' : 'box', m.pcs, m.id) }));
       const pr = LABEL_PRESETS.find(p => p.key === printer.preset) ?? LABEL_PRESETS[0];
       const jobs = await buildLabelJobs(items, pr.widthMm, pr.heightMm);
       const jobId = await queuePrintJob(jobs, printer.ip, parseInt(printer.port) || 9100);
       await waitForPrintJob(jobId);
-      return ` · created ${boxIds.length} ${word}, sent to printer ✓`;
+      return ` · created ${made.length} ${word}, sent to printer ✓`;
     } catch {
-      return ` · created ${boxIds.length} ${word} (BX${boxIds.join(', BX')}) — reprint from Stock → Boxes`;
+      return ` · created ${made.length} ${word} (${made.map(m => 'BX' + m.id).join(', ')}) — reprint from Stock → Boxes`;
     }
   }
 
@@ -267,6 +292,22 @@ export default function ProductForm({
               <span>📦 Packs &amp; boxes {grpCounts.length > 0 ? `(${grpCounts.length} to make)` : '(optional)'}</span>
               <span>{showGroups ? '▲' : '▾'}</span>
             </button>
+            {editing && existingUnits.length > 0 && (
+              <div className="ops-card" style={{ padding: 10, marginTop: 8, marginBottom: 0 }}>
+                <div style={{ fontSize: 12, fontWeight: 650, color: 'var(--ink-2)', marginBottom: 6 }}>Saved packs / boxes for this product</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {existingUnits.map(u => (
+                    <div key={u.boxId} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                      <span className={`ops-tag ${u.kind === 'pack' ? 'amber' : 'gray'}`} style={{ textTransform: 'capitalize' }}>{u.kind}</span>
+                      <span className="mono" style={{ fontWeight: 600 }}>{u.pcs} pcs</span>
+                      <span className="mono" style={{ color: 'var(--ink-3)' }}>BX{u.boxId}</span>
+                      {u.unitPrice != null && <span style={{ color: 'var(--ink-3)' }}>· Ksh {Math.round(u.unitPrice).toLocaleString('en-KE')}</span>}
+                      <button type="button" className="ops-btn" style={{ marginLeft: 'auto', padding: '2px 10px' }} disabled={printingUnit != null} onClick={() => reprintUnit(u)}>{printingUnit === u.boxId ? 'Printing…' : '🖨 Print'}</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {showGroups && (
               <div className="ops-card" style={{ padding: 12, marginTop: 8, marginBottom: 0 }}>
                 <div className="ops-seg" style={{ marginBottom: 10 }}>

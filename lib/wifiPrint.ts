@@ -70,7 +70,7 @@ function fitNameLines(ctx: CanvasRenderingContext2D, name: string, maxWidth: num
 // Render one product label (barcode DataMatrix + name) to a 1-bit raster.
 // `barcodeValue` is what the DataMatrix encodes and prints (defaults to the SKU);
 // pack/box labels pass "PK:<SKU>"/"BOX:<SKU>" so the scan resolves to that unit.
-export async function renderLabelBitmap(product: Product, widthMm: number, heightMm: number, barcodeValue?: string): Promise<LabelBitmap> {
+export async function renderLabelBitmap(product: Product, widthMm: number, heightMm: number, barcodeValue?: string, caption?: string): Promise<LabelBitmap> {
   const code = (barcodeValue ?? product.stock_keeping_unit) || null;
   const bytesPerRow = Math.ceil(Math.round((widthMm / 25.4) * STICKER_DPI) / 8);
   const widthPx = bytesPerRow * 8;
@@ -109,9 +109,13 @@ export async function renderLabelBitmap(product: Product, widthMm: number, heigh
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(d, Math.round(centerX - d.width / 2), y);
     y += d.height + 6;
-    const skuPx = fitFont(sku, '600', Math.round(heightPx * 0.10), 9, 'monospace');
-    ctx.font = `600 ${skuPx}px monospace`; ctx.textBaseline = 'top';
-    ctx.fillText(sku, centerX, y); y += skuPx + 6;
+    // Line under the barcode: a caption ("Pack · 50 pcs · BX568") when given,
+    // else the raw code. Captions use sans-serif (words); codes stay monospace.
+    const under = caption || sku;
+    const family = caption ? 'sans-serif' : 'monospace';
+    const underPx = fitFont(under, '600', Math.round(heightPx * 0.10), 9, family);
+    ctx.font = `600 ${underPx}px ${family}`; ctx.textBaseline = 'top';
+    ctx.fillText(under, centerX, y); y += underPx + 6;
   } else {
     ctx.textBaseline = 'top'; ctx.font = `${Math.round(heightPx * 0.16)}px monospace`;
     ctx.fillText(product.product_name.slice(0, 16), centerX, y); y += Math.round(heightPx * 0.2);
@@ -140,7 +144,7 @@ export async function renderLabelBitmap(product: Product, widthMm: number, heigh
 // Build print jobs for selected products at the chosen label size. Every barcode
 // is generated up front; if any can't be made, we throw BarcodeError and queue
 // nothing, so a bad/placeholder sticker can never be sent to the printer.
-export async function buildLabelJobs(items: { product: Product; copies: number; barcodeValue?: string }[], widthMm: number, heightMm: number): Promise<LabelJob[]> {
+export async function buildLabelJobs(items: { product: Product; copies: number; barcodeValue?: string; caption?: string }[], widthMm: number, heightMm: number): Promise<LabelJob[]> {
   const failures: { product: Product; value: string }[] = [];
   const checked = new Set<string>();
   for (const { product, barcodeValue } of items) {
@@ -153,8 +157,8 @@ export async function buildLabelJobs(items: { product: Product; copies: number; 
   if (failures.length) throw new BarcodeError(failures);
 
   const jobs: LabelJob[] = [];
-  for (const { product, copies, barcodeValue } of items) {
-    const bm = await renderLabelBitmap(product, widthMm, heightMm, barcodeValue);
+  for (const { product, copies, barcodeValue, caption } of items) {
+    const bm = await renderLabelBitmap(product, widthMm, heightMm, barcodeValue, caption);
     jobs.push({ ...bm, widthMm, heightMm, copies: Math.max(1, copies) });
   }
   return jobs;

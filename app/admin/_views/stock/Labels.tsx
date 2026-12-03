@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { USER_KEY, type Product } from '@/lib/types';
 import { defaultSellPrice, hasPackUnit, hasBulkUnit } from '@/lib/posSale';
 import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings, savePrinterSettings, BarcodeError } from '@/lib/wifiPrint';
+import { loadSavedBoxes, savedUnitsByProduct, savedUnitCaption, type SavedUnit } from '@/lib/savedBoxes';
 import ScanButton from '../../components/ScanButton';
 
 function Barcode({ value }: { value: string }) {
@@ -49,6 +50,12 @@ export default function Labels() {
   // Products whose barcode couldn't be generated on the last attempt. While set,
   // nothing was printed; "Fix this barcode" regenerates from the same SKU.
   const [fixNeeded, setFixNeeded] = useState<{ product: Product; value: string }[] | null>(null);
+  // A product's saved packs/boxes (product_boxes), so each can be printed here
+  // with its own "Pack · N pcs · BX id" sticker.
+  const [savedUnits, setSavedUnits] = useState<Record<number, SavedUnit[]>>({});
+  const [printingUnit, setPrintingUnit] = useState<number | null>(null);
+  const loadSaved = useCallback(async () => { const { boxes, items } = await loadSavedBoxes(); setSavedUnits(savedUnitsByProduct(boxes, items)); }, []);
+  useEffect(() => { loadSaved(); }, [loadSaved]);
   useEffect(() => { loadPrinterSettings().then(s => { setPrinterIp(s.printerIp); setPrinterPort(s.printerPort); }); }, []);
 
   // ── Shared "✓ Printed" marks (labels_printed, supabase/27) ──────────────────
@@ -232,6 +239,27 @@ export default function Labels() {
     runWifi(ids);
   }
 
+  // Print one saved pack/box sticker (scans as BXid) to the label printer, with
+  // its "Pack · N pcs · BX id" caption so same-product packs are distinguishable.
+  async function printSavedUnit(product: Product, unit: SavedUnit) {
+    const cap = savedUnitCaption(unit.kind, unit.pcs, unit.boxId);
+    setPrintingUnit(unit.boxId); setWifiMsg(null); setFixNeeded(null);
+    try {
+      await savePrinterSettings(printerIp, printerPort);
+      const pr = LABEL_PRESETS.find(p => p.key === preset) ?? LABEL_PRESETS[0];
+      const jobs = await buildLabelJobs([{ product, copies: 1, barcodeValue: `BX${unit.boxId}`, caption: cap }], pr.widthMm, pr.heightMm);
+      const jobId = await queuePrintJob(jobs, printerIp, parseInt(printerPort) || 9100);
+      setWifiMsg({ text: `Sent ${cap} — waiting for the printer…`, ok: true });
+      const res = await waitForPrintJob(jobId);
+      if (res?.status === 'done') setWifiMsg({ text: `Printed ${cap} ✓`, ok: true });
+      else if (res?.status === 'failed') setWifiMsg({ text: `Printer error: ${res.message ?? 'failed'}`, ok: false });
+      else setWifiMsg({ text: 'Queued — the printer PC has not reported back yet. Check the relay.', ok: false });
+    } catch (e) {
+      if (e instanceof BarcodeError) setWifiMsg({ text: `Nothing was printed — the barcode for BX${unit.boxId} couldn't be generated.`, ok: false });
+      else setWifiMsg({ text: e instanceof Error ? e.message : 'Could not send to printer', ok: false });
+    } finally { setPrintingUnit(null); }
+  }
+
   // One sticker-tier stepper cell. Disabled (—) when the product has no size for
   // that tier; the tooltip points to where to set it.
   function tierCell(p: Product, tier: PrintTier, enabled: boolean) {
@@ -325,6 +353,18 @@ export default function Labels() {
                       {p.product_name}
                       {pr && <span className="ops-tag green" style={{ marginLeft: 8, fontSize: 10, verticalAlign: 'middle' }}
                         title={`Printed${pr.by ? ' by ' + pr.by : ''} · ${new Date(pr.at).toLocaleString()}`}>✓ Printed{pr.by ? ' · ' + pr.by : ''}</span>}
+                      {(savedUnits[p.product_id]?.length ?? 0) > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                          {savedUnits[p.product_id].map(u => (
+                            <button key={u.boxId} type="button" className="ops-btn" disabled={printingUnit != null}
+                              title={`Print this ${u.kind}'s sticker to the label printer (scans as BX${u.boxId})`}
+                              onClick={() => printSavedUnit(p, u)}
+                              style={{ padding: '2px 8px', fontSize: 11, fontWeight: 500 }}>
+                              {printingUnit === u.boxId ? 'Printing…' : `🖨 ${u.kind === 'pack' ? 'Pack' : 'Box'} · ${u.pcs} pcs · BX${u.boxId}`}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: p.stock_keeping_unit ? 'var(--ink-2)' : 'var(--ink-3)' }}>{p.stock_keeping_unit || '— no SKU —'}</td>
                     <td className="num">

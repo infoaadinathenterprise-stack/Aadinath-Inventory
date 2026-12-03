@@ -6,6 +6,9 @@ import { supabase } from '@/lib/supabase';
 import { useProducts } from '@/lib/hooks/useProducts';
 import { stockTxn, voidBox } from '@/lib/stockActions';
 import { buildAddOps } from '@/lib/stockAdjust';
+import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings } from '@/lib/wifiPrint';
+import { savedUnitCaption } from '@/lib/savedBoxes';
+import type { Product } from '@/lib/types';
 import ScanButton from '../../components/ScanButton';
 
 interface Box { box_id: number; location_id: number | null; status: string; created_at: string; kind?: string; unit_price?: number | null }
@@ -51,6 +54,33 @@ export default function Boxes() {
   const prodName = (id: number) => products.find(p => p.product_id === id)?.product_name ?? `#${id}`;
   const locName = (id: number | null) => id == null ? '—' : (locations.find(l => l.location_id === id)?.location_name ?? `Loc ${id}`);
   const itemsByBox = useMemo(() => { const m: Record<number, Item[]> = {}; for (const it of items) (m[it.box_id] ??= []).push(it); return m; }, [items]);
+
+  // Label printer, for sending a box/pack sticker straight to the thermal printer.
+  const [printer, setPrinter] = useState({ ip: '', port: '9100', preset: '40x30' });
+  const [printingId, setPrintingId] = useState<number | null>(null);
+  useEffect(() => { loadPrinterSettings().then(s => setPrinter(p => ({ ...p, ip: s.printerIp, port: s.printerPort }))); }, []);
+
+  // Print a box/pack sticker to the label printer, captioned with its kind + total
+  // pieces + BX id so same-product packs of different sizes can be told apart.
+  async function printBox(b: Box) {
+    const its = itemsByBox[b.box_id] ?? [];
+    const tot = its.reduce((s, it) => s + it.pcs, 0);
+    const kind = b.kind === 'pack' ? 'pack' : 'box';
+    const name = its.length === 1 ? prodName(its[0].product_id) : `${its.length} products`;
+    const product = { product_name: name, stock_keeping_unit: null } as Product;
+    const cap = savedUnitCaption(kind, tot, b.box_id);
+    setPrintingId(b.box_id);
+    try {
+      const pr = LABEL_PRESETS.find(p => p.key === printer.preset) ?? LABEL_PRESETS[0];
+      const jobs = await buildLabelJobs([{ product, copies: 1, barcodeValue: `BX${b.box_id}`, caption: cap }], pr.widthMm, pr.heightMm);
+      const jobId = await queuePrintJob(jobs, printer.ip, parseInt(printer.port) || 9100);
+      const res = await waitForPrintJob(jobId);
+      if (res?.status === 'done') show(`Printed ${cap} ✓`, true);
+      else if (res?.status === 'failed') show(`Printer error: ${res.message ?? 'failed'}`, false);
+      else show('Queued — the printer PC has not reported back yet', false);
+    } catch (e) { show(e instanceof Error ? e.message : 'Could not print', false); }
+    finally { setPrintingId(null); }
+  }
 
   // loose pieces available to label for a product at a location (stock minus what's already in active boxes there)
   const looseAt = (productId: number, lId: number) => {
@@ -163,7 +193,7 @@ export default function Boxes() {
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <button className="link" onClick={() => { setPrintIds([b.box_id]); setTimeout(() => window.print(), 80); }}>print</button>
+                      <button className="link" disabled={printingId != null} onClick={() => printBox(b)}>{printingId === b.box_id ? 'printing…' : 'print'}</button>
                       {voidId === b.box_id ? (
                         <>
                           <button className="ops-mini no" onClick={() => doVoid(b.box_id)}>Void</button>
@@ -189,7 +219,7 @@ export default function Boxes() {
               <div className="label" key={b.box_id}>
                 <Barcode value={`BX${b.box_id}`} pcs={tot} />
                 <span className="label-name">{its.length === 1 ? prodName(its[0].product_id) : `${its.length} products`}</span>
-                <span className="label-price">{tot} pcs · BX{b.box_id}</span>
+                <span className="label-price">{b.kind === 'pack' ? 'Pack' : 'Box'} · {tot} pcs · BX{b.box_id}</span>
               </div>
             );
           })}
