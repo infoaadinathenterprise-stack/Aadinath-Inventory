@@ -20,6 +20,25 @@ export const LABEL_PRESETS = [
 export type LabelBitmap = { widthPx: number; heightPx: number; bytesPerRow: number; rasterBase64: string };
 export type LabelJob = LabelBitmap & { widthMm: number; heightMm: number; copies: number };
 
+// Draw a DataMatrix of `text` onto `canvas`. Throws if bwip-js can't load or the
+// text can't be encoded — callers must treat a throw as "do not print this".
+async function drawDataMatrix(canvas: HTMLCanvasElement, text: string, scale: number): Promise<void> {
+  const bwip = (await import('bwip-js/browser')).default;
+  bwip.toCanvas(canvas, { bcid: 'datamatrix', text, scale, backgroundcolor: 'ffffff', barcolor: '000000' });
+}
+
+// Thrown by buildLabelJobs when one or more labels' barcodes can't be generated.
+// Carries the offending products so the UI can offer to fix/retry, and guarantees
+// nothing was queued for printing.
+export class BarcodeError extends Error {
+  readonly failures: { product: Product; value: string }[];
+  constructor(failures: { product: Product; value: string }[]) {
+    super(`Could not make a barcode for ${failures.length} product${failures.length === 1 ? '' : 's'}`);
+    this.name = 'BarcodeError';
+    this.failures = failures;
+  }
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''; const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
@@ -76,26 +95,23 @@ export async function renderLabelBitmap(product: Product, widthMm: number, heigh
   let y = Math.round(heightPx * 0.04);
   if (code) {
     const sku = code;
-    try {
-      const bwip = (await import('bwip-js/browser')).default;
-      const maxDim = Math.round(heightPx * 0.5);
-      let dm: HTMLCanvasElement | null = null;
-      for (const sc of [4, 3, 2]) {
-        const c = document.createElement('canvas');
-        bwip.toCanvas(c, { bcid: 'datamatrix', text: sku, scale: sc, backgroundcolor: 'ffffff', barcolor: '000000' });
-        if (c.width <= maxDim || sc === 2) { dm = c; break; }
-      }
-      const d = dm!;
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(d, Math.round(centerX - d.width / 2), y);
-      y += d.height + 6;
-      const skuPx = fitFont(sku, '600', Math.round(heightPx * 0.10), 9, 'monospace');
-      ctx.font = `600 ${skuPx}px monospace`; ctx.textBaseline = 'top';
-      ctx.fillText(sku, centerX, y); y += skuPx + 6;
-    } catch {
-      ctx.textBaseline = 'top'; ctx.font = `${Math.round(heightPx * 0.16)}px monospace`;
-      ctx.fillText('BAD SKU', centerX, y); y += Math.round(heightPx * 0.2);
+    // Render the barcode. If it can't be encoded, let the error throw (no silent
+    // "BAD SKU" placeholder) so the caller aborts the whole batch before anything
+    // is queued — a blank/placeholder sticker must never reach the printer.
+    const maxDim = Math.round(heightPx * 0.5);
+    let dm: HTMLCanvasElement | null = null;
+    for (const sc of [4, 3, 2]) {
+      const c = document.createElement('canvas');
+      await drawDataMatrix(c, sku, sc);
+      if (c.width <= maxDim || sc === 2) { dm = c; break; }
     }
+    const d = dm!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(d, Math.round(centerX - d.width / 2), y);
+    y += d.height + 6;
+    const skuPx = fitFont(sku, '600', Math.round(heightPx * 0.10), 9, 'monospace');
+    ctx.font = `600 ${skuPx}px monospace`; ctx.textBaseline = 'top';
+    ctx.fillText(sku, centerX, y); y += skuPx + 6;
   } else {
     ctx.textBaseline = 'top'; ctx.font = `${Math.round(heightPx * 0.16)}px monospace`;
     ctx.fillText(product.product_name.slice(0, 16), centerX, y); y += Math.round(heightPx * 0.2);
@@ -121,8 +137,21 @@ export async function renderLabelBitmap(product: Product, widthMm: number, heigh
   return { widthPx, heightPx, bytesPerRow, rasterBase64: bytesToBase64(bytes) };
 }
 
-// Build print jobs for selected products at the chosen label size.
+// Build print jobs for selected products at the chosen label size. Every barcode
+// is generated up front; if any can't be made, we throw BarcodeError and queue
+// nothing, so a bad/placeholder sticker can never be sent to the printer.
 export async function buildLabelJobs(items: { product: Product; copies: number; barcodeValue?: string }[], widthMm: number, heightMm: number): Promise<LabelJob[]> {
+  const failures: { product: Product; value: string }[] = [];
+  const checked = new Set<string>();
+  for (const { product, barcodeValue } of items) {
+    const value = (barcodeValue ?? product.stock_keeping_unit) || '';
+    if (!value || checked.has(value)) continue;
+    checked.add(value);
+    try { await drawDataMatrix(document.createElement('canvas'), value, 2); }
+    catch { failures.push({ product, value }); }
+  }
+  if (failures.length) throw new BarcodeError(failures);
+
   const jobs: LabelJob[] = [];
   for (const { product, copies, barcodeValue } of items) {
     const bm = await renderLabelBitmap(product, widthMm, heightMm, barcodeValue);

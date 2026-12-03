@@ -6,7 +6,7 @@ import { useProducts } from '@/lib/hooks/useProducts';
 import { supabase } from '@/lib/supabase';
 import { USER_KEY, type Product } from '@/lib/types';
 import { defaultSellPrice, hasPackUnit, hasBulkUnit } from '@/lib/posSale';
-import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings, savePrinterSettings } from '@/lib/wifiPrint';
+import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings, savePrinterSettings, BarcodeError } from '@/lib/wifiPrint';
 import ScanButton from '../../components/ScanButton';
 
 function Barcode({ value }: { value: string }) {
@@ -46,6 +46,9 @@ export default function Labels() {
   const [sending, setSending] = useState(false);
   const [showPrinter, setShowPrinter] = useState(false);
   const [wifiMsg, setWifiMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  // Products whose barcode couldn't be generated on the last attempt. While set,
+  // nothing was printed; "Fix this barcode" regenerates from the same SKU.
+  const [fixNeeded, setFixNeeded] = useState<{ product: Product; value: string }[] | null>(null);
   useEffect(() => { loadPrinterSettings().then(s => { setPrinterIp(s.printerIp); setPrinterPort(s.printerPort); }); }, []);
 
   // ── Shared "✓ Printed" marks (labels_printed, supabase/27) ──────────────────
@@ -184,7 +187,7 @@ export default function Labels() {
     }
     if (items.length === 0) return;
     const pr = LABEL_PRESETS.find(p => p.key === preset) ?? LABEL_PRESETS[0];
-    setSending(true); setWifiMsg(null);
+    setSending(true); setWifiMsg(null); setFixNeeded(null);
     try {
       await savePrinterSettings(printerIp, printerPort);
       const jobs = await buildLabelJobs(items, pr.widthMm, pr.heightMm);
@@ -200,7 +203,17 @@ export default function Labels() {
       }
       else if (res?.status === 'failed') setWifiMsg({ text: `Printer error: ${res.message ?? 'failed'}`, ok: false });
       else setWifiMsg({ text: 'Queued — the printer PC has not reported back yet. Check the relay.', ok: false });
-    } catch (e) { setWifiMsg({ text: e instanceof Error ? e.message : 'Could not send to printer', ok: false }); }
+    } catch (e) {
+      if (e instanceof BarcodeError) {
+        // The barcode couldn't be made — buildLabelJobs queued nothing, so no
+        // stickers were used. Offer a retry instead of printing anything bad.
+        setFixNeeded(e.failures);
+        const names = e.failures.map(f => f.product.product_name).join(', ');
+        setWifiMsg({ text: `Nothing was printed — the barcode for ${names} couldn't be generated, so the batch was stopped before any sticker was sent.`, ok: false });
+      } else {
+        setWifiMsg({ text: e instanceof Error ? e.message : 'Could not send to printer', ok: false });
+      }
+    }
     finally { setSending(false); }
   }, [sel, active, preset, printerIp, printerPort, markPrinted, labelFor, tiersOf]);
 
@@ -208,6 +221,15 @@ export default function Labels() {
     const ids = Object.keys(sel).map(Number);
     if (ids.length === 0) return;
     withReprintCheck(ids, () => { runWifi(ids); });
+  }
+
+  // Retry a batch whose barcodes failed. The SKU is unchanged, so the barcode is
+  // regenerated to the exact same value — any labels already printed keep scanning.
+  function fixBarcodes() {
+    if (!fixNeeded) return;
+    const ids = fixNeeded.map(f => f.product.product_id);
+    setFixNeeded(null);
+    runWifi(ids);
   }
 
   // One sticker-tier stepper cell. Disabled (—) when the product has no size for
@@ -254,6 +276,20 @@ export default function Labels() {
       </div>
 
       {wifiMsg && <div className="print-hide" style={{ margin: '10px 0 0', fontSize: 13, fontWeight: 500, color: wifiMsg.ok ? 'var(--green)' : 'var(--red)' }}>{wifiMsg.text}</div>}
+      {fixNeeded && (
+        <div className="ops-card print-hide" style={{ margin: '10px 0 0', padding: 14, border: '1px solid var(--red)', background: 'var(--red-50, #fff5f5)' }}>
+          <div style={{ fontWeight: 650, fontSize: 14, marginBottom: 6 }}>⚠ Barcode couldn’t be generated — nothing was printed</div>
+          <p style={{ fontSize: 13, color: 'var(--ink-2)', margin: '0 0 10', lineHeight: 1.6 }}>
+            No stickers were used. Press <b>Fix this barcode</b> to regenerate it — the barcode keeps the same value, so any labels already printed will still scan.
+            <br />
+            {fixNeeded.map(f => <span key={f.product.product_id}>• {f.product.product_name} — <code>{f.value}</code><br /></span>)}
+          </p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="ops-btn primary" disabled={sending} onClick={fixBarcodes}>{sending ? 'Fixing…' : 'Fix this barcode'}</button>
+            <button className="ops-btn" onClick={() => setFixNeeded(null)}>Dismiss</button>
+          </div>
+        </div>
+      )}
       {showPrinter && (
         <div className="ops-card print-hide" style={{ margin: '12px 0', padding: 14 }}>
           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
