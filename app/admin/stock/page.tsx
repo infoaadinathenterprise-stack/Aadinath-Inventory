@@ -24,6 +24,15 @@ export default function StockPage() {
     if (['catalogue', 'arrange', 'boxes', 'images', 'labels', 'history', 'audit', 'export'].includes(t ?? '')) setTab(t as Tab);
   }, []);
 
+  // Switch tab and remember it in the URL (?tab=…) so a page refresh stays on
+  // the same tab instead of dropping back to the first one.
+  function pickTab(t: Tab) {
+    setTab(t);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', t);
+    window.history.replaceState(null, '', url.pathname + url.search);
+  }
+
   const tabs: { id: Tab; label: string; admin?: boolean }[] = [
     { id: 'catalogue', label: 'Catalogue' },
     { id: 'arrange', label: 'Arrange', admin: true },
@@ -40,7 +49,7 @@ export default function StockPage() {
   return (
     <HubShell active="stock" title="Stock" crumb={visible.find(t => t.id === active)?.label}>
       <div className="ops-tabs">
-        {visible.map(t => <button key={t.id} className={active === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>)}
+        {visible.map(t => <button key={t.id} className={active === t.id ? 'on' : ''} onClick={() => pickTab(t.id)}>{t.label}</button>)}
       </div>
       {active === 'catalogue' && <Catalogue role={role} />}
       {active === 'arrange' && <Arrange />}

@@ -23,6 +23,15 @@ export default function SellPage() {
       .then(({ count }) => setPending(count ?? 0));
   }, []);
 
+  // Switch tab and remember it in the URL (?tab=…) so a page refresh stays on
+  // the same tab instead of dropping back to the first one.
+  function pickTab(t: Tab) {
+    setTab(t);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', t);
+    window.history.replaceState(null, '', url.pathname + url.search);
+  }
+
   const tabs: { id: Tab; label: string; admin?: boolean }[] = [
     { id: 'pos', label: 'Point of sale' },
     { id: 'sales', label: "Today's sales", admin: true },
@@ -35,7 +44,7 @@ export default function SellPage() {
     <HubShell active="sell" title="Sell" crumb={visible.find(t => t.id === active)?.label}>
       <div className="ops-tabs">
         {visible.map(t => (
-          <button key={t.id} className={active === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+          <button key={t.id} className={active === t.id ? 'on' : ''} onClick={() => pickTab(t.id)}>
             {t.label}{t.id === 'approvals' && pending > 0 ? <span className="cnt">{pending}</span> : null}
           </button>
         ))}

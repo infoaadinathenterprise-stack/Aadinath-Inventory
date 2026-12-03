@@ -14,6 +14,15 @@ export default function PeoplePage() {
     const t = new URLSearchParams(window.location.search).get('tab');
     if (['staff', 'printer', 'company'].includes(t ?? '')) setTab(t as Tab);
   }, []);
+
+  // Switch tab and remember it in the URL (?tab=…) so a page refresh stays on
+  // the same tab instead of dropping back to the first one.
+  function pickTab(t: Tab) {
+    setTab(t);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', t);
+    window.history.replaceState(null, '', url.pathname + url.search);
+  }
   const tabs: { id: Tab; label: string }[] = [
     { id: 'staff', label: 'Staff' },
     { id: 'printer', label: 'Printer' },
@@ -21,7 +30,7 @@ export default function PeoplePage() {
   ];
   return (
     <HubShell active="people" title="People &amp; Settings" crumb={tabs.find(t => t.id === tab)?.label} requireAdmin>
-      <div className="ops-tabs">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>)}</div>
+      <div className="ops-tabs">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => pickTab(t.id)}>{t.label}</button>)}</div>
       {tab === 'staff' && <Staff />}
       {tab === 'printer' && <Printer />}
       {tab === 'company' && <Company />}

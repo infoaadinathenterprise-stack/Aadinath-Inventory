@@ -241,7 +241,16 @@ async function printPayload(payload) {
   if (usb) {
     // Don't hand the job to Windows while the printer is unplugged: it would
     // sit in the queue and print by surprise whenever the cable goes back in.
-    const st = await checkUsbPrinter();
+    // Re-check a couple of times before giving up: a USB printer can drop off
+    // Windows' device list for a split second (re-enumeration, or still busy
+    // from a prior job), which would otherwise fail a whole batch even though
+    // the cable is fine. Only retry the transient case (queue present, device
+    // momentarily absent); a missing queue fails fast.
+    let st = await checkUsbPrinter();
+    for (let tries = 0; !st.connected && st.queueFound && tries < 2; tries++) {
+      await new Promise((r) => setTimeout(r, 700));
+      st = await checkUsbPrinter();
+    }
     if (!st.queueFound) throw new Error(`Print queue "${USB_QUEUE}" not found on the laptop — run setup.ps1 in the sticker-relay folder`);
     if (!st.connected) throw new Error('Sticker printer is not connected to the laptop — plug in its USB cable and print again');
     await sendToUsb(buffers);
