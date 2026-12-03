@@ -34,6 +34,12 @@ type PrintTier = 'piece' | 'pack' | 'box';
 type Copies = { piece: number; pack: number; box: number };
 type LabelInstance = { product: Product; tier: PrintTier };
 
+// Live printer status (print_relay_status, supabase/21). info is what the shop-PC
+// relay reports; last_seen refreshes ~every 10s, so the relay counts as online
+// when last_seen is under 25s old — same thresholds as People & Settings → Printer.
+type RelayInfo = { printerConnected?: boolean; queueFound?: boolean };
+type RelayStatus = { last_seen: string | null; name: string | null; info: RelayInfo | null };
+
 const EMPTY: Copies = { piece: 0, pack: 0, box: 0 };
 
 export default function Labels() {
@@ -57,6 +63,19 @@ export default function Labels() {
   const loadSaved = useCallback(async () => { const { boxes, items } = await loadSavedBoxes(); setSavedUnits(savedUnitsByProduct(boxes, items)); }, []);
   useEffect(() => { loadSaved(); }, [loadSaved]);
   useEffect(() => { loadPrinterSettings().then(s => { setPrinterIp(s.printerIp); setPrinterPort(s.printerPort); }); }, []);
+
+  // Live printer-connected indicator — polls the shop-PC relay's reported status
+  // so a disconnected printer is visible here before a batch is sent (the "printer
+  // not connected" error comes from the relay's USB check, not from label size).
+  const [relay, setRelay] = useState<RelayStatus | null>(null);
+  const [, tickRelay] = useState(0); // re-render so "last seen" freshness stays current
+  useEffect(() => {
+    const check = async () => { const { data, error } = await supabase.rpc('print_relay_status'); if (!error) setRelay(data as RelayStatus | null); };
+    check();
+    const poll = setInterval(check, 15000);
+    const clock = setInterval(() => tickRelay(t => t + 1), 5000);
+    return () => { clearInterval(poll); clearInterval(clock); };
+  }, []);
 
   // ── Shared "✓ Printed" marks (labels_printed, supabase/27) ──────────────────
   // Stored in the database so a label printed from one device shows as printed
@@ -276,6 +295,17 @@ export default function Labels() {
     );
   }
 
+  const relaySecsAgo = relay?.last_seen ? Math.max(0, Math.round((Date.now() - Date.parse(relay.last_seen)) / 1000)) : null;
+  const relayOnline = relaySecsAgo != null && relaySecsAgo < 25;
+  const printerConnected = relayOnline && !!relay?.info?.printerConnected;
+  const printerStatusText = !relayOnline ? 'Relay offline' : printerConnected ? '🖨 Printer connected' : 'Printer not connected';
+  const printerStatusTag = printerConnected ? 'green' : relayOnline ? 'amber' : 'gray';
+  const printerStatusTitle = !relayOnline
+    ? 'The shop-PC relay is not reporting in — labels can’t print until it’s running. Full status in People & Settings → Printer.'
+    : printerConnected
+      ? 'The sticker printer is plugged in and reachable from the relay.'
+      : 'The relay is running but can’t reach the printer — plug its USB cable back in (or check it’s on) before printing a batch.';
+
   if (loading && products.length === 0) return <div className="ops-spin" />;
 
   return (
@@ -283,7 +313,8 @@ export default function Labels() {
       <div className="labels-top print-hide">
       <div className="ops-pagehead">
         <div><h2 style={{ fontSize: 17 }}>Print labels</h2><p>{totalLabels} label{totalLabels === 1 ? '' : 's'} selected · sent to the WiFi label printer</p></div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <span className={`ops-tag ${printerStatusTag}`} title={printerStatusTitle} style={{ whiteSpace: 'nowrap' }}>{printerStatusText}</span>
           {printedCount > 0 && <button className="ops-btn" onClick={clearPrinted} title="Reset the shared ✓ Printed marks">Clear printed ({printedCount})</button>}
           {totalLabels > 0 && <button className="ops-btn" onClick={() => setSel({})}>Clear selection</button>}
           <button className="ops-btn" onClick={() => setShowPrinter(s => !s)} aria-expanded={showPrinter} title="Printer label size / IP">⚙ Printer {showPrinter ? '▲' : '▾'}</button>
