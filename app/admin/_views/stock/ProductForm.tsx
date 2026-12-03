@@ -9,6 +9,7 @@ import { buildAddOps } from '@/lib/stockAdjust';
 import { savedBoxBarcode } from '@/lib/boxBarcode';
 import { savedUnitCaption, loadSavedBoxes, savedUnitsByProduct, type SavedUnit } from '@/lib/savedBoxes';
 import { LABEL_PRESETS, buildLabelJobs, queuePrintJob, waitForPrintJob, loadPrinterSettings } from '@/lib/wifiPrint';
+import { softDeleteProduct } from '@/lib/deleteProduct';
 
 function errMsg(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -221,8 +222,8 @@ export default function ProductForm({
     if (!confirm(`Delete "${editing.product_name}"? It's hidden from inventory and its stock cleared. History is kept.`)) return;
     setSaving(true);
     try {
-      await supabase.from('products').update({ active_status: false }).eq('product_id', editing.product_id);
-      await supabase.from('stock_by_location').delete().eq('product_id', editing.product_id);
+      const { error } = await softDeleteProduct(editing.product_id);
+      if (error) throw new Error(error);
       onSaved('Product deleted');
     } catch (e) { setErr('Could not delete: ' + errMsg(e)); setSaving(false); }
   }

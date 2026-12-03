@@ -27,6 +27,12 @@ export interface Product {
   image_url?:         string | null;
   // Supplier an order-only product (lib/orderOnly.ts) was added/ordered for.
   order_supplier_id?: number | null;
+  // Set when the product is soft-deleted (supabase/36): who/when, plus a
+  // snapshot of total pieces at deletion (its stock rows are then cleared).
+  // Null for products deleted before this was added, or never deleted.
+  deleted_at?:        string | null;
+  deleted_by?:        string | null;
+  deleted_qty?:       number | null;
   // Computed join field: sum of stock_by_location quantities across all locations
   total_stock?:       number;
 }

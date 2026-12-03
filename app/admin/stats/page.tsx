@@ -557,8 +557,10 @@ function StatsDashboard() {
     )) return;
     const ids = deletableSelected.map(p => p.product_id);
     setDeleting(true);
+    // These are name-only placeholders with no stock, so deleted_qty is 0.
+    const deletedBy = (() => { try { return localStorage.getItem(USER_KEY); } catch { return null; } })();
     const { data, error } = await supabase.from('products')
-      .update({ active_status: false })
+      .update({ active_status: false, deleted_at: new Date().toISOString(), deleted_by: deletedBy, deleted_qty: 0 })
       .in('product_id', ids)
       .eq('type', NEW_PRODUCT_TYPE)
       .is('stock_keeping_unit', null)

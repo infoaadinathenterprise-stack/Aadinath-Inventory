@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import type { Purchase, PurchaseItem, Supplier, Product, LocationInfo, Transporter } from '@/lib/types';
 import { SESSION_KEY, ROLE_KEY, DEFAULT_COMPANY_ID } from '@/lib/types';
 import { stockTxn, type StockOp } from '@/lib/stockActions';
+import { softDeleteProduct } from '@/lib/deleteProduct';
 import AdminNavbar from '../components/AdminNavbar';
 import Toast, { type ToastState } from '../components/Toast';
 import { readPageCache, writePageCache } from '@/lib/pageCache';
@@ -459,16 +460,8 @@ function PurchasesDashboard() {
       // dashboard totals don't show phantom counts.
       let retired = 0;
       for (const pid of productsToRetire) {
-        const { data: upd, error: upErr } = await supabase
-          .from('products')
-          .update({ active_status: false })
-          .eq('product_id', pid)
-          .select('product_id');
-        if (upErr) continue; // best-effort cleanup, don't block the delete
-        if (upd && upd.length > 0) {
-          retired++;
-          await supabase.from('stock_by_location').delete().eq('product_id', pid);
-        }
+        const { flipped } = await softDeleteProduct(pid); // records who/when/qty; clears stock
+        if (flipped) retired++;
       }
 
       setDetail(null);

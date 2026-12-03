@@ -15,6 +15,9 @@ import type { PosUnit } from '@/lib/posSale';
 
 const fmtKsh = (n: number) => 'Ksh ' + Math.round(n).toLocaleString('en-KE');
 type StockFilter = 'all' | 'in' | 'out';
+// A soft-deleted (hidden) product, for the "Deleted products" view. deleted_at/
+// by/qty are only recorded from supabase/36 onward — earlier deletions show "—".
+type DeletedRow = { product_id: number; product_name: string; stock_keeping_unit: string | null; brand: string | null; model: string | null; type: string | null; deleted_at: string | null; deleted_by: string | null; deleted_qty: number | null };
 
 export default function Catalogue({ role }: { role: UserRole }) {
   const { products, order, locations, stockByLoc, boxByLoc, loading, refresh } = useProducts();
@@ -24,6 +27,21 @@ export default function Catalogue({ role }: { role: UserRole }) {
   const [adjust, setAdjust] = useState<{ product: Product; locationId: number; mode: 'add' | 'remove'; unit?: PosUnit } | null>(null);
   const [edit, setEdit] = useState<{ product: Product | null } | null>(null);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
+  // "Deleted products" view: hidden products (active_status = false) aren't
+  // loaded by useProducts, so this view fetches them on demand.
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [deleted, setDeleted] = useState<DeletedRow[] | null>(null);
+  const [loadingDel, setLoadingDel] = useState(false);
+  const loadDeleted = useCallback(async () => {
+    setLoadingDel(true);
+    const { data } = await supabase.from('products')
+      .select('product_id, product_name, stock_keeping_unit, brand, model, type, deleted_at, deleted_by, deleted_qty')
+      .eq('active_status', false)
+      .order('deleted_at', { ascending: false, nullsFirst: false })
+      .order('product_name');
+    setDeleted((data ?? []) as DeletedRow[]);
+    setLoadingDel(false);
+  }, []);
   const tt = useRef<ReturnType<typeof setTimeout> | null>(null);
   const show = useCallback((msg: string, ok: boolean) => { setToast({ msg, ok }); if (tt.current) clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 2600); }, []);
   const isAdmin = role === 'admin';
@@ -71,11 +89,54 @@ export default function Catalogue({ role }: { role: UserRole }) {
 
   if (loading && products.length === 0) return <div className="ops-spin" />;
 
+  if (showDeleted) {
+    return (
+      <>
+        <div className="ops-pagehead">
+          <div><h2 style={{ fontSize: 17 }}>Deleted products</h2><p>{deleted?.length ?? 0} hidden product{(deleted?.length ?? 0) === 1 ? '' : 's'} — still kept in the database</p></div>
+          <button className="ops-btn" onClick={() => setShowDeleted(false)}>← Back to catalogue</button>
+        </div>
+        <div className="ops-card" style={{ marginBottom: 10, padding: '10px 14px' }}>
+          <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>Deleting a product hides it and clears its stock; the row is kept here. <b>Deleted on</b>, <b>by</b> and <b>quantity</b> are recorded from this update onward — products deleted earlier show &ldquo;—&rdquo;.</span>
+        </div>
+        {loadingDel && !deleted ? <div className="ops-spin" /> : (deleted && deleted.length === 0) ? (
+          <div className="ops-card"><div className="ops-empty">No deleted products.</div></div>
+        ) : (
+          <div className="ops-tablewrap">
+            <table className="ops-table">
+              <thead><tr><th>Product</th><th>SKU</th><th className="num">Qty at deletion</th><th>Deleted on</th><th>Deleted by</th></tr></thead>
+              <tbody>
+                {deleted?.map(d => {
+                  const none = <span style={{ color: 'var(--ink-3)' }}>—</span>;
+                  return (
+                    <tr key={d.product_id}>
+                      <td style={{ fontWeight: 600 }}>{d.product_name}
+                        {[d.brand, d.model, d.type].filter(Boolean).length > 0 && <div style={{ fontSize: 11, color: 'var(--ink-3)', fontWeight: 400 }}>{[d.brand, d.model, d.type].filter(Boolean).join(' · ')}</div>}
+                      </td>
+                      <td style={{ fontFamily: 'var(--font-mono, monospace)', fontSize: 12, color: d.stock_keeping_unit ? 'var(--ink-2)' : 'var(--ink-3)' }}>{d.stock_keeping_unit || '—'}</td>
+                      <td className="num">{d.deleted_qty != null ? d.deleted_qty.toLocaleString('en-KE') : none}</td>
+                      <td>{d.deleted_at ? new Date(d.deleted_at).toLocaleString() : none}</td>
+                      <td>{d.deleted_by || none}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {toast && <div className={`ops-toast ${toast.ok ? 'ok' : 'err'}`}>{toast.msg}</div>}
+      </>
+    );
+  }
+
   return (
     <>
       <div className="ops-pagehead">
         <div><h2 style={{ fontSize: 17 }}>Product catalogue</h2><p>{active.length} active products across {locations.length} locations</p></div>
-        {isAdmin && <button className="ops-btn primary" onClick={() => setEdit({ product: null })}>+ Add product</button>}
+        <div style={{ display: 'flex', gap: 8 }}>
+          {isAdmin && <button className="ops-btn" onClick={() => { setShowDeleted(true); loadDeleted(); }} title="See products that were deleted (hidden) from the catalogue">🗑 Deleted</button>}
+          {isAdmin && <button className="ops-btn primary" onClick={() => setEdit({ product: null })}>+ Add product</button>}
+        </div>
       </div>
 
       <div className="ops-search">
